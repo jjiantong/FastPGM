@@ -2,6 +2,7 @@
 // Created by jjt on 21/03/24.
 //
 #include "fastpgm/fastpgm_api/fastpgm_api.h"
+#include "../PCStableParameters.h"
 
 string GetLastPath(const string& path) {
     size_t last_slash_pos = path.find_last_of('/');
@@ -18,6 +19,7 @@ string GetLastPath(const string& path) {
 void BNSL_PCStable(int verbose, int n_threads, int group_size,
                    double alpha, string ref_net, string train_set,
                    bool save_struct) {
+    fastpgm::detail::ValidatePCStableParameters(group_size, n_threads);
 
     Dataset *trainer = new Dataset(); // todo: decide whether the dataset is in libsvm format or in csv format
     trainer->LoadCSVTrainingData(train_set, true, 0);
@@ -46,6 +48,7 @@ void BNSL_PCStable(int verbose, int n_threads, int group_size,
 void BNL_PCStable(int verbose, int n_threads, int group_size,
                   double alpha, string ref_net, string train_set,
                   bool save_struct, bool save_param) {
+    fastpgm::detail::ValidatePCStableParameters(group_size, n_threads);
 
     Dataset *trainer = new Dataset(); // todo: decide whether the dataset is in libsvm format or in csv format
     trainer->LoadCSVTrainingData(train_set, true, 0);
@@ -96,6 +99,7 @@ void BNEI_JT(int verbose, int n_threads,
 void C_PCStable_JT(int verbose, int n_threads, int group_size, double alpha,
                    string ref_net, string train_set, string test_set,
                    bool save_struct, bool save_param) {
+    fastpgm::detail::ValidatePCStableParameters(group_size, n_threads);
 
     Dataset *trainer = new Dataset(); // todo: decide whether the dataset is in libsvm format or in csv format
     trainer->LoadCSVTrainingData(train_set, true, 0);

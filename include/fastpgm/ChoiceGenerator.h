@@ -11,11 +11,8 @@
 using namespace std;
 
 /**
- * @brief: Generates (non-recursively) all of the combinations of a choose b
- * a, b are non-negative integers and a >= b, the values of a and b are given in the constructor.
- * The sequence of choices is obtained by repeatedly calling the next() method. When the sequence
- * is finished, null is returned. A valid combination for a choose b is an array x[] of b int i,
- * 0 <= i < a, x[j] < x[j + 1] for each j from 0 to b - 1.
+ * Generates all combinations of b indices from [0, a) in lexicographic order.
+ * Each combination contains b indices in strictly increasing order.
  */
 class ChoiceGenerator {
 public:
@@ -25,9 +22,13 @@ public:
     int diff; // difference between a and b (should be non-negative)
     vector<int> choice; // internally stored choice
 
+    // Requires 1 <= b <= a. Throws std::invalid_argument otherwise.
     ChoiceGenerator(int a, int b);
 
+    // Returns exactly n entries, with empty vectors for entries after exhaustion.
+    // A zero-size batch leaves the enumeration unchanged. Throws std::invalid_argument for n < 0.
     vector<vector<int>> NextN(int n);
+    // Returns the next combination, or an empty vector if the sequence is exhausted.
     vector<int> Next();
     void Fill(int index);
 };

@@ -5,6 +5,10 @@
 #include "fastpgm/DiscreteNode.h"
 #include "fastpgm/ContinuousNode.h"
 
+#include <cstdint>
+#include <limits>
+#include <stdexcept>
+
 Network::Network(): Network(true) {}
 
 Network::Network(bool pure_disc) {
@@ -267,15 +271,39 @@ bool Network::DeleteUndirectedEdge(int p_index, int c_index) {
     }
 }
 
-void Network::GenerateUndirectedCompleteGraph() {
-    // |E| = n(n-1)/2
-    num_edges = (num_nodes - 1) * num_nodes / 2;
-    vec_edges.resize(num_edges);
+namespace {
 
-    for (int i = 0; i < num_nodes; ++i) {
+constexpr std::int64_t CompleteGraphEdgeCount(std::int64_t n) {
+    return n * (n - 1) / 2;
+}
+
+constexpr std::int64_t CompleteGraphRowStart(std::int64_t n, int i) {
+    return (2 * n - i - 1) * i / 2;
+}
+
+} // namespace
+
+void Network::GenerateUndirectedCompleteGraph() {
+    if (num_nodes < 0) {
+        throw std::invalid_argument("Undirected complete graph cannot have a negative node count: " +
+                                    std::to_string(num_nodes) + ".");
+    }
+
+    const auto edge_count = CompleteGraphEdgeCount(num_nodes);
+    const auto max_edge_count = std::min<std::uintmax_t>(std::numeric_limits<int>::max(), vec_edges.max_size());
+    if (static_cast<std::uintmax_t>(edge_count) > max_edge_count) {
+        throw std::length_error("Undirected complete graph with " + std::to_string(num_nodes) +
+                                " nodes requires " + std::to_string(edge_count) +
+                                " edges, exceeding the supported maximum of " + std::to_string(max_edge_count) + ".");
+    }
+
+    vec_edges.resize(static_cast<vector<Edge>::size_type>(edge_count));
+    num_edges = static_cast<int>(edge_count);
+
+    for (int i = 0; i + 1 < num_nodes; ++i) {
+        const auto row_start = CompleteGraphRowStart(num_nodes, i);
         for (int j = i + 1; j < num_nodes; ++j) {
-            // compute the edge index in "vec_edges" according to the node indexes i and j
-            int index = (2 * num_nodes - i - 1) * i / 2 + j - i - 1;
+            const auto index = static_cast<vector<Edge>::size_type>(row_start + (j - i - 1));
             Edge edge(FindNodePtrByIndex(i), FindNodePtrByIndex(j));
             vec_edges[index] = edge;
         }

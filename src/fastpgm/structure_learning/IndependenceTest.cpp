@@ -73,11 +73,8 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZ(int x_idx, int y_id
         cond_dims.push_back(dim);
     }
 
-//    timer->Start("new & delete");
-    Counts3D *table_3d = new Counts3D(dimx, dimy, x_idx, y_idx, cond_dims, z);
-//    timer->Stop("new & delete");
-
-    table_3d->FillTable(dataset, timer);
+    Counts3D table_3d(dimx, dimy, x_idx, y_idx, cond_dims, z);
+    table_3d.FillTable(dataset, timer);
 
     /**
      * compute df: two ways are commonly used to compute the degree of freedom
@@ -93,15 +90,15 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZ(int x_idx, int y_id
 //    timer->Start("g2 & df + p value");
     double g2 = 0.0;
     int df = 0;
-    for (int k = 0; k < table_3d->dimz; ++k) { // for each config of z
+    for (int k = 0; k < table_3d.dimz; ++k) { // for each config of z
         int alx = 0;
         int aly = 0;
 
         for (int i = 0; i < dimx; ++i) {
-            alx += (table_3d->ni[k * dimx + i] > 0);
+            alx += (table_3d.ni[k * dimx + i] > 0);
         }
         for (int j = 0; j < dimy; ++j) {
-            aly += (table_3d->nj[k * dimy + j] > 0);
+            aly += (table_3d.nj[k * dimy + j] > 0);
         }
 
         // ensure the degrees of freedom will not be negative.
@@ -109,24 +106,24 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZ(int x_idx, int y_id
         aly = (aly >= 1) ? aly : 1;
         df += (alx - 1) * (aly - 1);
 
-        long total = table_3d->nk[k]; // N_{++z}
-//        int total = table_3d->nk[k]; // N_{++z}
+        long total = table_3d.nk[k]; // N_{++z}
+//        int total = table_3d.nk[k]; // N_{++z}
         if (total == 0) {
             continue;
         }
 
         for (int i = 0; i < dimx; ++i) { // for each possible value of x
-            long sum_row = table_3d->ni[k * dimx + i]; // N_{x+z}
-//            int sum_row = table_3d->ni[k * dimx + i]; // N_{x+z}
+            long sum_row = table_3d.ni[k * dimx + i]; // N_{x+z}
+//            int sum_row = table_3d.ni[k * dimx + i]; // N_{x+z}
             if (sum_row == 0) {
                 continue;
             }
 
             for (int j = 0; j < dimy; ++j) { // for each possible value of y
-                long sum_col = table_3d->nj[k * dimy + j]; // N_{+yz}
-                long observed = table_3d->n[k * dimx * dimy + i * dimy + j]; // N_{xyz}
-//                int sum_col = table_3d->nj[k * dimy + j]; // N_{+yz}
-//                int observed = table_3d->n[k * dimx * dimy + i * dimy + j]; // N_{xyz}
+                long sum_col = table_3d.nj[k * dimy + j]; // N_{+yz}
+                long observed = table_3d.n[k * dimx * dimy + i * dimy + j]; // N_{xyz}
+//                int sum_col = table_3d.nj[k * dimy + j]; // N_{+yz}
+//                int observed = table_3d.n[k * dimx * dimy + i * dimy + j]; // N_{xyz}
                 if (sum_col == 0 || observed == 0) {
                     continue;
                 }
@@ -146,10 +143,6 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZ(int x_idx, int y_id
     double p_value = 1.0 - stats::pchisq(g2, df, false);
 //    timer->Stop("g2 & df + p value");
 
-//    timer->Start("new & delete");
-    SAFE_DELETE(table_3d);
-//    timer->Stop("new & delete");
-
     bool indep = (p_value > alpha);
     return IndependenceTest::Result(p_value, indep, 0);
 }
@@ -167,10 +160,7 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZGroup(int x_idx, int
     int dimx = dataset->num_of_possible_values_of_disc_vars[x_idx];
     int dimy = dataset->num_of_possible_values_of_disc_vars[y_idx];
 
-    bool results[8];
-    for (int i = 0; i < 8; ++i) {
-        results[i] = false;
-    }
+    vector<bool> results(c_size, false);
 
     vector<int> cond_dims;
     cond_dims.reserve(z.size());
@@ -179,11 +169,8 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZGroup(int x_idx, int
         cond_dims.push_back(dim);
     }
 
-//    timer->Start("new & delete");
-    Counts3DGroup *table_3d_group = new Counts3DGroup(dimx, dimy, x_idx, y_idx, cond_dims, z, c_size);
-//    timer->Stop("new & delete");
-
-    table_3d_group->FillTableGroup(dataset, c_size, timer);
+    Counts3DGroup table_3d_group(dimx, dimy, x_idx, y_idx, cond_dims, z, c_size);
+    table_3d_group.FillTableGroup(dataset, c_size, timer);
 
 //    timer->Start("g2 & df + p value");
     for (int m = 0; m < c_size; ++m) {
@@ -205,20 +192,20 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZGroup(int x_idx, int
         int *offset_x  = new int[c_size];
         int *offset_y  = new int[c_size];
         for (int i = 0; i < c_size; ++i) {
-            offset_xy[i] = table_3d_group->cum_dims[i] * dimx * dimy;
-            offset_x[i]  = table_3d_group->cum_dims[i] * dimx;
-            offset_y[i]  = table_3d_group->cum_dims[i] * dimy;
+            offset_xy[i] = table_3d_group.cum_dims[i] * dimx * dimy;
+            offset_x[i]  = table_3d_group.cum_dims[i] * dimx;
+            offset_y[i]  = table_3d_group.cum_dims[i] * dimy;
         }
 
-        for (int k = 0; k < table_3d_group->dimz[m]; ++k) { // for each config of z
+        for (int k = 0; k < table_3d_group.dimz[m]; ++k) { // for each config of z
             int alx = 0;
             int aly = 0;
 
             for (int i = 0; i < dimx; ++i) {
-                alx += (table_3d_group->ni[k * dimx + i + offset_x[m]] > 0); // ni[m][k][i]
+                alx += (table_3d_group.ni[k * dimx + i + offset_x[m]] > 0); // ni[m][k][i]
             }
             for (int j = 0; j < dimy; ++j) {
-                aly += (table_3d_group->nj[k * dimy + j + offset_y[m]] > 0); //nj[m][k][j]
+                aly += (table_3d_group.nj[k * dimy + j + offset_y[m]] > 0); //nj[m][k][j]
             }
 
             // ensure the degrees of freedom will not be negative.
@@ -226,25 +213,25 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZGroup(int x_idx, int
             aly = (aly >= 1) ? aly : 1;
             df += (alx - 1) * (aly - 1);
 
-            long total = table_3d_group->nk[k + table_3d_group->cum_dims[m]]; // N_{++z}
-//            int total = table_3d_group->nk[k + table_3d_group->cum_dims[m]]; // N_{++z}
+            long total = table_3d_group.nk[k + table_3d_group.cum_dims[m]]; // N_{++z}
+//            int total = table_3d_group.nk[k + table_3d_group.cum_dims[m]]; // N_{++z}
             if (total == 0) {
                 continue;
             }
 
             for (int i = 0; i < dimx; ++i) { // for each possible value of x
-                long sum_row = table_3d_group->ni[k * dimx + i + offset_x[m]]; // N_{x+z}
-//                int sum_row = table_3d_group->ni[k * dimx + i + offset_x[m]]; // N_{x+z}
+                long sum_row = table_3d_group.ni[k * dimx + i + offset_x[m]]; // N_{x+z}
+//                int sum_row = table_3d_group.ni[k * dimx + i + offset_x[m]]; // N_{x+z}
                 if (sum_row == 0) {
                     continue;
                 }
 
                 for (int j = 0; j < dimy; ++j) { // for each possible value of y
-                    long sum_col = table_3d_group->nj[k * dimy + j + offset_y[m]]; // N_{+yz}
-//                    int sum_col = table_3d_group->nj[k * dimy + j + offset_y[m]]; // N_{+yz}
-//                    long observed = table_3d_group->n[m][k * dimx * dimy + i * dimy + j]; // N_{xyz}
-                    long observed = table_3d_group->n[k * dimx * dimy + i * dimy + j + offset_xy[m]]; // N_{xyz}
-//                    int observed = table_3d_group->n[k * dimx * dimy + i * dimy + j + offset_xy[m]]; // N_{xyz}
+                    long sum_col = table_3d_group.nj[k * dimy + j + offset_y[m]]; // N_{+yz}
+//                    int sum_col = table_3d_group.nj[k * dimy + j + offset_y[m]]; // N_{+yz}
+//                    long observed = table_3d_group.n[m][k * dimx * dimy + i * dimy + j]; // N_{xyz}
+                    long observed = table_3d_group.n[k * dimx * dimy + i * dimy + j + offset_xy[m]]; // N_{xyz}
+//                    int observed = table_3d_group.n[k * dimx * dimy + i * dimy + j + offset_xy[m]]; // N_{xyz}
                     if (sum_col == 0 || observed == 0) {
                         continue;
                     }
@@ -261,6 +248,7 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZGroup(int x_idx, int
 
         if (df == 0) { // if df == 0, this is definitely an independent table
             results[m] = true;
+            continue;
         }
 
         // if p < alpha, reject the null hypothesis: dependent
@@ -273,10 +261,6 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZGroup(int x_idx, int
         // TODO: verbose
     }
 //    timer->Stop("g2 & df + p value");
-
-//    timer->Start("new & delete");
-    SAFE_DELETE(table_3d_group);
-//    timer->Stop("new & delete");
 
     for (int i = 0; i < c_size; ++i) {
         if (results[i]) { // find the first independent one
@@ -296,11 +280,8 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXY(int x_idx, int y_idx
     int dimx = dataset->num_of_possible_values_of_disc_vars[x_idx];
     int dimy = dataset->num_of_possible_values_of_disc_vars[y_idx];
 
-//    timer->Start("new & delete");
-    Counts2D *table_2d = new Counts2D(dimx, dimy, x_idx, y_idx);
-//    timer->Stop("new & delete");
-
-    table_2d->FillTable(dataset, timer);
+    Counts2D table_2d(dimx, dimy, x_idx, y_idx);
+    table_2d.FillTable(dataset, timer);
 
 //    timer->Start("g2 & df + p value");
     double g2 = 0.0;
@@ -310,10 +291,10 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXY(int x_idx, int y_idx
     int aly = 0;
 
     for (int i = 0; i < dimx; ++i) {
-        alx += (table_2d->ni[i] > 0);
+        alx += (table_2d.ni[i] > 0);
     }
     for (int j = 0; j < dimy; ++j) {
-        aly += (table_2d->nj[j] > 0);
+        aly += (table_2d.nj[j] > 0);
     }
 
     // ensure the degrees of freedom will not be negative.
@@ -325,17 +306,17 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXY(int x_idx, int y_idx
 //    int total = dataset->num_instance; // N_{++}
 
     for (int i = 0; i < dimx; ++i) { // for each possible value of x
-        long sum_row = table_2d->ni[i]; // N_{x+}
-//        int sum_row = table_2d->ni[i]; // N_{x+}
+        long sum_row = table_2d.ni[i]; // N_{x+}
+//        int sum_row = table_2d.ni[i]; // N_{x+}
         if (sum_row == 0) {
             continue;
         }
 
         for (int j = 0; j < dimy; ++j) { // for each possible value of y
-            long sum_col = table_2d->nj[j]; // N_{+y}
-            long observed = table_2d->n[i * dimy + j]; // N_{xy}
-//            int sum_col = table_2d->nj[j]; // N_{+y}
-//            int observed = table_2d->n[i * dimy + j]; // N_{xy}
+            long sum_col = table_2d.nj[j]; // N_{+y}
+            long observed = table_2d.n[i * dimy + j]; // N_{xy}
+//            int sum_col = table_2d.nj[j]; // N_{+y}
+//            int observed = table_2d.n[i * dimy + j]; // N_{xy}
 
             if (sum_col == 0 || observed == 0) {
                 continue;
@@ -354,10 +335,6 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXY(int x_idx, int y_idx
     // if p > alpha, accept the null hypothesis: independent
     double p_value = 1.0 - stats::pchisq(g2, df, false);
 //    timer->Stop("g2 & df & p value");
-
-//    timer->Start("new & delete");
-    SAFE_DELETE(table_2d);
-//    timer->Stop("new & delete");
 
     bool indep = (p_value > alpha);
     return IndependenceTest::Result(p_value, indep);

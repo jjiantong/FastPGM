@@ -14,23 +14,23 @@ enum Process {NO, NODE1, ENODE1, NODE2};
 
 class Edge {
 public:
-    Node* node1;
-    Node* node2;
-    EndPoint end_point1;
-    EndPoint end_point2;
-    bool need_remove;
+    Node* node1 = nullptr;
+    Node* node2 = nullptr;
+    EndPoint end_point1 = TAIL;
+    EndPoint end_point2 = TAIL;
+    bool need_remove = false;
 
-    Process process;
-    ChoiceGenerator *cg;
+    Process process = NO;
+    ChoiceGenerator *cg = nullptr;
     vector<int> vec_adj;
-    bool finish;
+    bool finish = false;
     /**
      * are used for converting DAG to CPDAG
      * an edge e is labeled as COMPELLED means e is in every graph of the equivalence class
      * otherwise it is labeled as REVERSIBLE and it can be converted to undirected edge
      */
-    bool is_ordered;
-    Label label;
+    bool is_ordered = false;
+    Label label = REVERSIBLE; // The CPDAG algorithm tracks unclassified edges separately.
 
     Edge(){}
     Edge(Node* node1, Node* node2, EndPoint end_point1, EndPoint end_point2); // for directed edges

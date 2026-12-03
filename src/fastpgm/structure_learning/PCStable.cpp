@@ -3,6 +3,7 @@
 //
 
 #include "fastpgm/structure_learning/PCStable.h"
+#include "../PCStableParameters.h"
 
 PCStable::PCStable(Network *net, double a, int d) {
     network = net;
@@ -24,6 +25,7 @@ PCStable::~PCStable() {
  */
 void PCStable::StructLearnCompData(Dataset *dts, int group_size, int num_threads,
                                    bool dag, bool add_root, bool save_struct, string struct_file, int verbose) {
+    fastpgm::detail::ValidatePCStableParameters(group_size, num_threads);
     if (verbose > 0) {
         cout << "--------------------------------------------------" << '\n'
              << "Structure learning with PC-Stable..." << endl;
@@ -83,6 +85,7 @@ void PCStable::StructLearnCompData(Dataset *dts, int group_size, int num_threads
 
 void PCStable::StructLearnByPCStable(Dataset *dts, int num_threads, int group_size, bool dag,
                                      Timer *timer, int verbose) {
+    fastpgm::detail::ValidatePCStableParameters(group_size, num_threads);
 
     if (verbose > 0) {
         cout << "--------------------------------------------------" << '\n'

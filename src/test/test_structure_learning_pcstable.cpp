@@ -42,7 +42,7 @@ protected:
     Dataset *trainer;
     Network *network;
     CustomNetwork *ref_net;
-    StructureLearning *bnsl;
+    PCStable *bnsl;
 };
 
 TEST_F(TestStructureLearningPCStableAlarm, thread_1) {
@@ -51,11 +51,14 @@ TEST_F(TestStructureLearningPCStableAlarm, thread_1) {
     int verbose  = VERBOSE;
     bnsl->StructLearnCompData(trainer, group_size, num_threads, false, false, false, "", verbose);
     SAFE_DELETE(trainer);
+    EXPECT_EQ(5206, bnsl->num_ci_test);
+    EXPECT_EQ(44, network->num_edges);
 
     BNSLComparison comp(ref_net, network);
     int shd = comp.GetSHD();
     cout << "SHD = " << shd << endl;
-    SAFE_DELETE(network);
+    EXPECT_EQ(5, shd);
+    SAFE_DELETE(bnsl);
     SAFE_DELETE(ref_net);
 }
 //

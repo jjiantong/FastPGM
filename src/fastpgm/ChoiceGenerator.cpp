@@ -4,17 +4,13 @@
 
 #include "fastpgm/ChoiceGenerator.h"
 
-/**
- * @brief: Constructs a new choice generator for a choose b.
- * once this initialization has been performed, successive calls to next() will produce the series of combinations.
- * to begin a new series at any time, call this init method again with new values for a and b.
- * @param a the number of objects being selected from
- * @param b the number of objects in the desired selection
- */
-ChoiceGenerator::ChoiceGenerator (int a, int b) {
-    if ((a < 0) || (b < 0) || (a < b)) {
-        printf("Function ChoiceGenerator: Invalid value of a and/or b!");
-        exit(1);
+#include <stdexcept>
+#include <string>
+
+ChoiceGenerator::ChoiceGenerator(int a, int b) {
+    if (b < 1 || b > a) {
+        throw std::invalid_argument("ChoiceGenerator: expected 1 <= b <= a (got a = " +
+                                    std::to_string(a) + ", b = " + std::to_string(b) + ").");
     }
 
     this->a = a;
@@ -33,12 +29,12 @@ ChoiceGenerator::ChoiceGenerator (int a, int b) {
     choice.push_back(b-2);
 }
 
-/**
- * generate multiple choice at one time
- * @param n: the number of choices to be generated at one time
- * @return the next n choices, or null
- */
 vector<vector<int>> ChoiceGenerator::NextN(int n) {
+    if (n < 0) {
+        throw std::invalid_argument("ChoiceGenerator::NextN: n must be non-negative (got " +
+                                    std::to_string(n) + ").");
+    }
+
     vector<vector<int>> choices;
     choices.reserve(n);
 
@@ -49,9 +45,6 @@ vector<vector<int>> ChoiceGenerator::NextN(int n) {
     return choices;
 }
 
-/**
- * @return the next combination in the series, or null if the series is finished
- */
 vector<int> ChoiceGenerator::Next() {
     //-------------------- multiple ci tests at one time -------------------//
     if (choice.empty()) {

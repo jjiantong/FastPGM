@@ -2,6 +2,31 @@
 // Created by jjt on 20/01/23.
 //
 #include "fastpgm/Parameter.h"
+#include "PCStableParameters.h"
+
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
+
+namespace {
+
+int ParseIntegerOption(const char *value, const char *option, const char *name) {
+    if (value != nullptr) {
+        char *end = nullptr;
+        errno = 0;
+        const long parsed = std::strtol(value, &end, 10);
+        if (end != value && *end == '\0' && errno != ERANGE &&
+            parsed >= std::numeric_limits<int>::min() && parsed <= std::numeric_limits<int>::max()) {
+            return static_cast<int>(parsed);
+        }
+    }
+    throw fastpgm::detail::PCStableParameterError(
+        std::string("Invalid ") + name + " (" + option + "): expected an integer representable as int (got " +
+        (value == nullptr ? "no value" : value) + ").");
+}
+
+} // namespace
 
 Parameter::Parameter() {
     /**
@@ -44,12 +69,12 @@ void Parameter::ParseParameters(int argc, char *argv[]) {
             case 'h': PrintHelpInfo(); exit(0);
             case 'j': i++; job = atoi(argv[i]); break;
             case 'm': i++; method = atoi(argv[i]); break;
-            case 't': i++; num_threads = atoi(argv[i]); break;
+            case 't': num_threads = ParseIntegerOption(++i < argc ? argv[i] : nullptr, "-t", "num_threads"); break;
             case 'q': i++; num_samples = atoi(argv[i]); break;
 //            case 'u': i++; max_updating = atoi(argv[i]); break;
 //            case 'l': i++; updating_interval = atoi(argv[i]); break;
 //            case 'd': i++; propagation_length = atoi(argv[i]); break;
-            case 'g': i++; group_size = atoi(argv[i]); break;
+            case 'g': group_size = ParseIntegerOption(++i < argc ? argv[i] : nullptr, "-g", "group_size"); break;
             case 'a': i++; alpha = stod(argv[i]); break;
             case 'c': i++; class_variable = atoi(argv[i]); break;
             case 's':

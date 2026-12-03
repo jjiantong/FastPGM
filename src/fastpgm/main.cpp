@@ -1,3 +1,5 @@
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 
 #include "fastpgm/Dataset.h"
@@ -14,10 +16,11 @@
 #include "fastpgm/parameter_learning/ParameterLearning.h"
 #include "fastpgm/SampleSetGenerator.h"
 #include "fastpgm/fastpgm_api/fastpgm_api.h"
+#include "PCStableParameters.h"
 
 using namespace std;
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv) try {
 
     Parameter param; // initialize parameters with default settings
     param.ParseParameters(argc, argv);
@@ -230,5 +233,8 @@ int main(int argc, char** argv) {
     }
 
     return 0;
+} catch (const fastpgm::detail::PCStableParameterError &error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return EXIT_FAILURE;
 }
 

@@ -9,6 +9,7 @@
 file(GLOB TEST ./*.cpp)
 
 add_executable(BayesianNetwork_test ${TEST})
+target_sources(BayesianNetwork_test PRIVATE ../fastpgm/fastpgm_api/fastpgm_api.cpp)
 
 target_link_libraries(BayesianNetwork_test lib_src)
 target_link_libraries(BayesianNetwork_test gtest gtest_main)
