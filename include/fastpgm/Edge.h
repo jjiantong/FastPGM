@@ -21,8 +21,8 @@ public:
     bool need_remove = false;
 
     Process process = NO;
-    ChoiceGenerator *cg = nullptr;
-    vector<int> vec_adj;
+    ChoiceGenerator *cg = nullptr; // Non-owning; the search or an external caller manages the generator.
+    vector<int> vec_adj; // Candidate neighbors, or the separating set once a positive-depth search succeeds.
     bool finish = false;
     /**
      * are used for converting DAG to CPDAG

@@ -44,6 +44,56 @@ TEST(PCStableParameterExceptions, DirectEntryPointsCanBeCaught) {
     EXPECT_EQ(0, learning.num_ci_test);
 }
 
+TEST(PCStableParameterExceptions, LowLevelEntryPointsCheckBeforeChangingSearchState) {
+    ChoiceGenerator generator(1, 1);
+    const auto initial_choice = generator.choice;
+    auto* network = new Network({new Node(0), new Node(1), new Node(2)}, "parameter test");
+    PCStable learning(network, 0.05);
+    network->AddUndirectedEdge(0, 1);
+    network->AddUndirectedEdge(0, 2);
+    network->num_edges = 2;
+    network->vec_edges[0].process = NODE1;
+    network->vec_edges[0].cg = &generator;
+    network->vec_edges[0].vec_adj = {2};
+    std::map<int, std::map<int, double>> adjacencies{{0, {{1, 1.0}, {2, 1.0}}}, {1, {{0, 1.0}}}, {2, {{0, 1.0}}}};
+    const auto initial_adjacencies = adjacencies;
+    learning.num_ci_test = 17;
+
+    for (int value : {0, -2}) {
+        SCOPED_TRACE(value);
+        const auto suffix = " must be a positive integer (got " + std::to_string(value) + ").";
+        const auto group_error = "PC-stable: group_size" + suffix;
+        const auto thread_error = "PC-stable: num_threads" + suffix;
+        const auto depth_error = "PC-stable: c_depth" + suffix;
+        ExpectInvalidArgument([&] { learning.SearchAtDepth(nullptr, 1, 1, adjacencies, nullptr, value, 0); }, group_error);
+        ExpectInvalidArgument([&] { learning.SearchAtDepth(nullptr, 1, value, adjacencies, nullptr, 1, 0); }, thread_error);
+        ExpectInvalidArgument([&] { learning.SearchAtDepth(nullptr, value, 1, adjacencies, nullptr, 1, 0); }, depth_error);
+        ExpectInvalidArgument([&] { learning.CheckEdge(nullptr, adjacencies, 1, 1, nullptr, value, 0); }, group_error);
+        ExpectInvalidArgument([&] { learning.CheckEdge(nullptr, adjacencies, value, 1, nullptr, 1, 0); }, depth_error);
+        ExpectInvalidArgument([&] { learning.Testing(nullptr, 1, 0, 0, 1, nullptr, value, 0); }, group_error);
+        ExpectInvalidArgument([&] { learning.Testing(nullptr, value, 0, 0, 1, nullptr, 1, 0); }, depth_error);
+    }
+
+    EXPECT_EQ(17u, learning.num_ci_test);
+    EXPECT_TRUE(learning.sepset.empty());
+    EXPECT_EQ(initial_adjacencies, adjacencies);
+    EXPECT_EQ(2, network->num_edges);
+    ASSERT_EQ(2u, network->vec_edges.size());
+    const auto& pending = network->vec_edges[0];
+    EXPECT_EQ(NODE1, pending.process);
+    EXPECT_EQ(&generator, pending.cg);
+    EXPECT_EQ(initial_choice, generator.choice);
+    EXPECT_EQ(std::vector<int>{2}, pending.vec_adj);
+    EXPECT_FALSE(pending.finish);
+    EXPECT_FALSE(pending.need_remove);
+    const auto& fresh = network->vec_edges[1];
+    EXPECT_EQ(NO, fresh.process);
+    EXPECT_EQ(nullptr, fresh.cg);
+    EXPECT_TRUE(fresh.vec_adj.empty());
+    EXPECT_FALSE(fresh.finish);
+    EXPECT_FALSE(fresh.need_remove);
+}
+
 TEST(PCStableParameterExceptions, PublicWrappersCheckBeforeLoadingData) {
     const std::string missing = "does-not-exist-pcstable-validation.csv";
     for (int value : {0, -2}) {

@@ -3,6 +3,7 @@
 //
 
 #include "fastpgm/structure_learning/IndependenceTest.h"
+#include "CellTableDimensions.h"
 
 /**
  * @brief: constructing a test using the given data set and significance level
@@ -155,7 +156,7 @@ IndependenceTest::Result IndependenceTest::ComputeGSquareXYZ(int x_idx, int y_id
  */
 IndependenceTest::Result IndependenceTest::ComputeGSquareXYZGroup(int x_idx, int y_idx, const vector<int> &z,
                                                                   int c_size, Timer *timer) {
-    int c_depth = z.size() / c_size; // compute which the level is currently
+    fastpgm::detail::CheckedConditioningDepth(z.size(), c_size);
 
     int dimx = dataset->num_of_possible_values_of_disc_vars[x_idx];
     int dimy = dataset->num_of_possible_values_of_disc_vars[y_idx];

@@ -17,6 +17,7 @@
 #include "fastpgm/SampleSetGenerator.h"
 #include "fastpgm/fastpgm_api/fastpgm_api.h"
 #include "PCStableParameters.h"
+#include "structure_learning/CellTableDimensions.h"
 
 using namespace std;
 
@@ -234,6 +235,9 @@ int main(int argc, char** argv) try {
 
     return 0;
 } catch (const fastpgm::detail::PCStableParameterError &error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return EXIT_FAILURE;
+} catch (const fastpgm::detail::CellTableSizeError &error) {
     std::fprintf(stderr, "%s\n", error.what());
     return EXIT_FAILURE;
 }

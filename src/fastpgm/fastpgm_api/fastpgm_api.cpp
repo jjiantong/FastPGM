@@ -4,6 +4,8 @@
 #include "fastpgm/fastpgm_api/fastpgm_api.h"
 #include "../PCStableParameters.h"
 
+#include <memory>
+
 string GetLastPath(const string& path) {
     size_t last_slash_pos = path.find_last_of('/');
 
@@ -21,15 +23,15 @@ void BNSL_PCStable(int verbose, int n_threads, int group_size,
                    bool save_struct) {
     fastpgm::detail::ValidatePCStableParameters(group_size, n_threads);
 
-    Dataset *trainer = new Dataset(); // todo: decide whether the dataset is in libsvm format or in csv format
+    auto trainer = std::make_unique<Dataset>();
     trainer->LoadCSVTrainingData(train_set, true, 0);
 
-    Network *network = new Network(true);
-    StructureLearning *bnsl = new PCStable(network, alpha);
+    PCStable bnsl(new Network(true), alpha);
+    Network *network = bnsl.network;
     // for structure learning, we don't change to dag or add ROOT
-    bnsl->StructLearnCompData(trainer, group_size, n_threads,false, false,
-                              save_struct, train_set + "_struct", verbose);
-    SAFE_DELETE(trainer);
+    bnsl.StructLearnCompData(trainer.get(), group_size, n_threads, false, false,
+                             save_struct, train_set + "_struct", verbose);
+    trainer.reset();
 
     if (!ref_net.empty()) {
         CustomNetwork *r_net = new CustomNetwork();
@@ -41,8 +43,6 @@ void BNSL_PCStable(int verbose, int n_threads, int group_size,
     } else {
         cout << "There is no reference BN (ground-truth) provided, comparison (showing accuracy) is skipped." << endl;
     }
-
-    SAFE_DELETE(network);
 }
 
 void BNL_PCStable(int verbose, int n_threads, int group_size,
@@ -50,14 +50,14 @@ void BNL_PCStable(int verbose, int n_threads, int group_size,
                   bool save_struct, bool save_param) {
     fastpgm::detail::ValidatePCStableParameters(group_size, n_threads);
 
-    Dataset *trainer = new Dataset(); // todo: decide whether the dataset is in libsvm format or in csv format
+    auto trainer = std::make_unique<Dataset>();
     trainer->LoadCSVTrainingData(train_set, true, 0);
 
-    Network *network = new Network(true);
-    StructureLearning *bnsl = new PCStable(network, alpha);
+    PCStable bnsl(new Network(true), alpha);
+    Network *network = bnsl.network;
     // for learning, we don't change to dag or add ROOT
-    bnsl->StructLearnCompData(trainer, group_size, n_threads,false, false,
-                              save_struct, train_set + "_struct", verbose);
+    bnsl.StructLearnCompData(trainer.get(), group_size, n_threads, false, false,
+                             save_struct, train_set + "_struct", verbose);
 
     if (!ref_net.empty()) {
         CustomNetwork *r_net = new CustomNetwork();
@@ -71,10 +71,7 @@ void BNL_PCStable(int verbose, int n_threads, int group_size,
     }
 
     ParameterLearning *bnpl = new ParameterLearning(network);
-    bnpl->LearnParamsKnowStructCompData(trainer, 1, save_param, train_set + "_param", verbose);
-
-    SAFE_DELETE(trainer);
-    SAFE_DELETE(network);
+    bnpl->LearnParamsKnowStructCompData(trainer.get(), 1, save_param, train_set + "_param", verbose);
 }
 
 void BNEI_JT(int verbose, int n_threads,
@@ -101,17 +98,17 @@ void C_PCStable_JT(int verbose, int n_threads, int group_size, double alpha,
                    bool save_struct, bool save_param) {
     fastpgm::detail::ValidatePCStableParameters(group_size, n_threads);
 
-    Dataset *trainer = new Dataset(); // todo: decide whether the dataset is in libsvm format or in csv format
+    auto trainer = std::make_unique<Dataset>();
     trainer->LoadCSVTrainingData(train_set, true, 0);
 
-    Dataset *tester = new Dataset(trainer);
+    auto tester = std::make_unique<Dataset>(trainer.get());
     tester->LoadCSVTestingData(test_set, true, 0);
 
-    Network *network = new Network(true);
-    StructureLearning *bnsl = new PCStable(network, alpha);
+    PCStable bnsl(new Network(true), alpha);
+    Network *network = bnsl.network;
     // for classification, we change to dag and add ROOT
-    bnsl->StructLearnCompData(trainer, group_size, n_threads,true, true,
-                              save_struct, train_set + "_struct", verbose);
+    bnsl.StructLearnCompData(trainer.get(), group_size, n_threads, true, true,
+                             save_struct, train_set + "_struct", verbose);
 
     if (!ref_net.empty()) {
         CustomNetwork *r_net = new CustomNetwork();
@@ -125,16 +122,15 @@ void C_PCStable_JT(int verbose, int n_threads, int group_size, double alpha,
     }
 
     ParameterLearning *bnpl = new ParameterLearning(network);
-    bnpl->LearnParamsKnowStructCompData(trainer, 1, save_param,train_set + "_param", verbose);
-    SAFE_DELETE(trainer);
+    bnpl->LearnParamsKnowStructCompData(trainer.get(), 1, save_param, train_set + "_param", verbose);
+    trainer.reset();
 
-    Inference *inference = new JunctionTree(1, network, tester);
-    SAFE_DELETE(tester);
+    Inference *inference = new JunctionTree(1, network, tester.get());
+    tester.reset();
 
     double accuracy = inference->EvaluateAccuracy("", n_threads);
     cout << "accuracy = " << accuracy << endl;
     SAFE_DELETE(inference);
-    SAFE_DELETE(bnsl);
     SAFE_DELETE(bnpl);
 }
 

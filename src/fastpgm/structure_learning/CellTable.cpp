@@ -3,6 +3,34 @@
 //
 
 #include "fastpgm/structure_learning/CellTable.h"
+#include "CellTableDimensions.h"
+
+#include <memory>
+
+namespace {
+
+using fastpgm::detail::CheckedCardinality;
+using fastpgm::detail::CheckedCellTableProduct;
+using fastpgm::detail::CheckedCellTableSum;
+using fastpgm::detail::CheckedConditioningDepth;
+using fastpgm::detail::CheckedIntArrayElements;
+
+void AllocateConditionalCounts(int dimz, int dimx, int dimy, int *&n, int *&ni, int *&nj, int *&nk) {
+    const int ni_size = CheckedCellTableProduct(dimz, dimx);
+    const int nj_size = CheckedCellTableProduct(dimz, dimy);
+    const int n_size = CheckedCellTableProduct(ni_size, dimy);
+    // Positive dimensions make the joint count the largest of the four arrays.
+    auto joint = std::make_unique<int[]>(CheckedIntArrayElements(n_size));
+    auto marginal_x = std::make_unique<int[]>(ni_size);
+    auto marginal_y = std::make_unique<int[]>(nj_size);
+    auto marginal_z = std::make_unique<int[]>(dimz);
+    n = joint.release();
+    ni = marginal_x.release();
+    nj = marginal_y.release();
+    nk = marginal_z.release();
+}
+
+} // namespace
 
 //int Is_exist (int item, const vector<int> &list) {
 //    for (int i = 0; i < list.size(); ++i) {
@@ -22,6 +50,10 @@
  */
 Counts3D::Counts3D(int dimx, int dimy, int indexx, int indexy,
                    const vector<int> &cond_dims, const vector<int> &cond_indices) {
+    const auto depth = CheckedConditioningDepth(cond_dims.size(), 1);
+    if (cond_indices.size() != cond_dims.size()) {
+        throw std::invalid_argument("Conditioning dimensions and indices must have the same length.");
+    }
     this->indexx = indexx;
     this->indexy = indexy;
     this->dimx   = dimx;
@@ -29,46 +61,17 @@ Counts3D::Counts3D(int dimx, int dimy, int indexx, int indexy,
     this->cond_indices = cond_indices;
     this->cond_dims    = cond_dims;
 
-//    // compute the number of possible configurations of z
-//    int num_cells = 1;
-//    for (int i = 0; i < cond_dims.size(); ++i) {
-//        num_cells *= cond_dims[i];
-//    }
-//    dimz = num_cells;
-
-    if (cond_dims.size() > 1) {
-        cum_levels = new int[cond_dims.size() - 1];
-        // set the right-most one ... (in fact omit the right-most one which is 1)
-        cum_levels[cond_dims.size() - 2] = cond_dims[cond_dims.size() - 1];
-        // ... then compute the left ones
-        for (int i = cond_dims.size() - 3; i >= 0; --i) {
-            cum_levels[i] = cum_levels[i + 1] * cond_dims[i + 1];
+    std::unique_ptr<int[]> levels;
+    dimz = CheckedCardinality(cond_dims.back());
+    if (depth > 1) {
+        levels.reset(new int[CheckedIntArrayElements(depth - 1)]);
+        for (int i = depth - 1; i > 0; --i) {
+            levels[i - 1] = dimz;
+            dimz = CheckedCellTableProduct(dimz, cond_dims[i - 1]);
         }
-        // compute the number of possible configurations of z
-        dimz = cum_levels[0] * cond_dims[0];
-    } else {
-        dimz = cond_dims[0];
     }
-
-    n = new int[dimz * dimx * dimy];
-    for (int i = 0; i < dimz * dimx * dimy; ++i) {
-        n[i] = 0;
-    }
-
-    ni = new int[dimz * dimx];
-    for (int i = 0; i < dimz * dimx; ++i) {
-        ni[i] = 0;
-    }
-
-    nj = new int[dimz * dimy];
-    for (int i = 0; i < dimz * dimy; ++i) {
-        nj[i] = 0;
-    }
-
-    nk = new int[dimz];
-    for (int i = 0; i < dimz; ++i) {
-        nk[i] = 0;
-    }
+    AllocateConditionalCounts(dimz, dimx, dimy, n, ni, nj, nk);
+    cum_levels = levels.release();
 }
 
 Counts3D::~Counts3D() {
@@ -92,61 +95,43 @@ Counts3D::~Counts3D() {
 
 Counts3DGroup::Counts3DGroup(int dimx, int dimy, int indexx, int indexy,
                              const vector<int> &cond_dims, const vector<int> &cond_indices, int group_size) {
+    c_depth = CheckedConditioningDepth(cond_dims.size(), group_size);
+    if (cond_indices.size() != cond_dims.size()) {
+        throw std::invalid_argument("Conditioning dimensions and indices must have the same length.");
+    }
     this->indexx = indexx;
     this->indexy = indexy;
     this->dimx   = dimx;
     this->dimy   = dimy;
     this->cond_indices = cond_indices; // group
     this->cond_dims    = cond_dims;    // group
-    this->c_depth    = cond_dims.size() / group_size;
-
+    std::unique_ptr<int[]> levels;
     dimz.reserve(group_size);
     if (c_depth == 1) {
         dimz = cond_dims;
     } else {
-        cum_levels = new int[cond_dims.size()];
+        levels.reset(new int[CheckedIntArrayElements(cond_dims.size())]);
         for (int j = 0; j < group_size; ++j) { // for each element in the group
             // set the right-most one of each group to 1 ...
-            cum_levels[(j + 1) * c_depth - 1] = 1;
+            levels[(j + 1) * c_depth - 1] = 1;
             // ... then compute the left ones
             for (int i = (j + 1) * c_depth - 2; i >= j * c_depth; --i) {
-                cum_levels[i] = cum_levels[i + 1] * cond_dims[i + 1];
+                levels[i] = CheckedCellTableProduct(levels[i + 1], cond_dims[i + 1]);
             }
             // compute the number of possible configurations of z
-//            dimz[j] = cum_levels[j * c_depth] * cond_dims[j * c_depth];
-            dimz.push_back(cum_levels[j * c_depth] * cond_dims[j * c_depth]);
+            dimz.push_back(CheckedCellTableProduct(levels[j * c_depth], cond_dims[j * c_depth]));
         }
     }
 
-    cum_dims = new int[group_size];
-    cum_dims[0] = 0;
-    for (int m = 1; m < group_size; ++m) {
-        cum_dims[m] = cum_dims[m - 1] + dimz[m - 1];
+    std::unique_ptr<int[]> offsets(new int[CheckedIntArrayElements(group_size)]);
+    int dimz_total = 0;
+    for (int m = 0; m < group_size; ++m) {
+        offsets[m] = dimz_total;
+        dimz_total = CheckedCellTableSum(dimz_total, dimz[m]);
     }
-    int dimz_total = cum_dims[group_size - 1] + dimz[group_size - 1];
-
-    int n_size = dimz_total * dimx * dimy;
-    n = new int[n_size];
-    for (int m = 0; m < n_size; ++m) {
-        n[m] = 0;
-    }
-
-    int ni_size = dimz_total * dimx;
-    ni = new int[ni_size];
-    for (int m = 0; m < ni_size; ++m) {
-        ni[m] = 0;
-    }
-
-    int nj_size = dimz_total * dimy;
-    nj = new int[nj_size];
-    for (int m = 0; m < nj_size; ++m) {
-        nj[m] = 0;
-    }
-
-    nk = new int[dimz_total];
-    for (int m = 0; m < dimz_total; ++m) {
-        nk[m] = 0;
-    }
+    AllocateConditionalCounts(dimz_total, dimx, dimy, n, ni, nj, nk);
+    cum_dims = offsets.release();
+    cum_levels = levels.release();
 }
 
 Counts3DGroup::~Counts3DGroup() {
@@ -177,20 +162,12 @@ Counts2D::Counts2D(int dimx, int dimy, int indexx, int indexy) {
     this->dimx   = dimx;
     this->dimy   = dimy;
 
-    n = new int[dimx * dimy];
-    for (int i = 0; i < dimx * dimy; ++i) {
-        n[i] = 0;
-    }
-
-    ni = new int[dimx];
-    for (int i = 0; i < dimx; ++i) {
-        ni[i] = 0;
-    }
-
-    nj = new int[dimy];
-    for (int i = 0; i < dimy; ++i) {
-        nj[i] = 0;
-    }
+    auto joint = std::make_unique<int[]>(fastpgm::detail::CheckedMarginalTableElements(dimx, dimy));
+    auto marginal_x = std::make_unique<int[]>(dimx);
+    auto marginal_y = std::make_unique<int[]>(dimy);
+    n = joint.release();
+    ni = marginal_x.release();
+    nj = marginal_y.release();
 }
 
 Counts2D::~Counts2D() {

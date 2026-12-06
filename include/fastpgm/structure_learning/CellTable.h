@@ -36,6 +36,7 @@ public:
     int *nj; // marginal counts for the second dimension.
     int *nk;  // marginal counts for the third dimension.
 
+    // Conditioning dimensions and indices describe one nonempty set of discrete variables.
     Counts3D(int dimx, int dimy, int indexx, int indexy,
              const vector<int> &cond_dims, const vector<int> &cond_indices);
     ~Counts3D();
@@ -87,10 +88,12 @@ public:
     int *nj; // marginal counts for the second dimension.
     int *nk;  // marginal counts for the third dimension.
 
+    // The flattened dimensions and indices describe group_size nonempty sets of the same depth.
     Counts3DGroup(int dimx, int dimy, int indexx, int indexy,
                   const vector<int> &cond_dims, const vector<int> &cond_indices, int group_size);
     ~Counts3DGroup();
 
+    // Use the group_size supplied to the constructor when filling the table.
     void FillTableGroup(Dataset *dataset, int group_size, Timer *timer);
     void CountLevel1(Dataset *dataset, int group_size);
     void CountLevelN(Dataset *dataset, int group_size);

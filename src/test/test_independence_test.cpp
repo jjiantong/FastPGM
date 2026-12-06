@@ -1,8 +1,10 @@
 #include <array>
 #include <cmath>
+#include <limits>
 #include <utility>
 #include <vector>
 
+#include "../fastpgm/structure_learning/CellTableDimensions.h"
 #include "gtest/gtest.h"
 #include "fastpgm/structure_learning/IndependenceTest.h"
 
@@ -157,6 +159,117 @@ TEST(IndependenceTestRegression, WideBatchesReturnTheFirstIndependentIndex) {
     ExpectGroupResult(test.IndependenceResult(kX, kY, conditioning_sets, "g square", &timer, 9), 2);
     conditioning_sets[2] = kConstant;
     ExpectGroupResult(test.IndependenceResult(kX, kY, conditioning_sets, "g square", &timer, 9), -1);
+}
+
+TEST(CellTableDimensions, ChecksArithmeticBeforeAllocation) {
+    using namespace fastpgm::detail;
+    const int limit = std::numeric_limits<int>::max();
+    EXPECT_EQ(limit - 1, CheckedCellTableProduct(limit / 2, 2));
+    EXPECT_EQ(limit, CheckedCellTableProduct(limit, 1));
+    EXPECT_THROW(CheckedCellTableProduct(limit / 2 + 1, 2), CellTableSizeError);
+    EXPECT_THROW(CheckedCellTableProduct(1, 0), CellTableSizeError);
+    EXPECT_EQ(limit, CheckedCellTableSum(limit - 1, 1));
+    EXPECT_THROW(CheckedCellTableSum(limit - 1, 2), CellTableSizeError);
+
+    const std::size_t array_limit = std::numeric_limits<std::size_t>::max() / sizeof(int);
+    EXPECT_EQ(array_limit, CheckedIntArrayElements(array_limit));
+    EXPECT_THROW(CheckedIntArrayElements(static_cast<std::uintmax_t>(array_limit) + 1), CellTableSizeError);
+    EXPECT_EQ(2u, CheckedIntArrayElements(2, 2 * sizeof(int)));
+    EXPECT_THROW(CheckedIntArrayElements(2, 2 * sizeof(int) - 1), CellTableSizeError);
+}
+
+TEST(CellTableDimensions, RejectsUnrepresentableTablesBeforeAllocatingCounts) {
+    using namespace fastpgm::detail;
+    const int limit = std::numeric_limits<int>::max();
+    const int large = limit / 2 + 1;
+    EXPECT_THROW(Counts2D(large, 2, 0, 1), CellTableSizeError);
+    EXPECT_THROW(Counts3D(1, 1, 0, 1, {large, 2}, {2, 3}), CellTableSizeError);
+    EXPECT_THROW(Counts3D(1, 1, 0, 1, {1, large, 2}, {2, 3, 4}), CellTableSizeError);
+    EXPECT_THROW(Counts3D(1, 2, 0, 1, {large}, {2}), CellTableSizeError);
+    EXPECT_THROW(Counts3DGroup(1, 1, 0, 1, {large, 2, 1, 1}, {2, 3, 2, 3}, 2), CellTableSizeError);
+    EXPECT_THROW(Counts3DGroup(1, 1, 0, 1, {large, large}, {2, 3}, 2), CellTableSizeError);
+
+    // Each table fits on its own, but two of them exceed the int index range.
+    const int configurations = limit / 4 + 1;
+    EXPECT_EQ(large, CheckedMarginalTableElements(2, configurations));
+    EXPECT_THROW(Counts3DGroup(2, 1, 0, 1, {configurations, configurations}, {2, 3}, 2), CellTableSizeError);
+}
+
+TEST(CellTableDimensions, RejectsInvalidDirectGroupedShapeBeforeReadingData) {
+    IndependenceTest test(nullptr, kAlpha);
+    Timer timer;
+    for (int invalid_count : {0, -2}) {
+        EXPECT_THROW(test.ComputeGSquareXYZGroup(kX, kY, {2}, invalid_count, &timer), std::invalid_argument);
+    }
+    EXPECT_THROW(test.ComputeGSquareXYZGroup(kX, kY, {}, 1, &timer), std::invalid_argument);
+    EXPECT_THROW(test.ComputeGSquareXYZGroup(kX, kY, {2}, 2, &timer), std::invalid_argument);
+    EXPECT_THROW(test.ComputeGSquareXYZGroup(kX, kY, {2, 3, 4}, 2, &timer), std::invalid_argument);
+}
+
+TEST(CellTableDimensions, DepthTwoGroupedCountsMatchSingleTablesAndPermutations) {
+    Rows rows;
+    const int weights_x[2][2] = {{4, 1}, {1, 4}};
+    const int weights_y[2][3] = {{4, 1, 1}, {1, 2, 3}};
+    for (int stratum : {0, 1}) {
+        for (int replica : {0, 1}) {
+            for (int category : {0, 1, 2}) {
+                for (int x : {0, 1}) {
+                    for (int y : {0, 1, 2}) {
+                        rows.insert(rows.end(), weights_x[stratum][x] * weights_y[stratum][y],
+                                    {x, y, stratum, replica, category, 0});
+                    }
+                }
+            }
+        }
+    }
+    FrequencyDataset data({2, 3, 2, 2, 3, 1}, rows);
+    Timer timer;
+    const std::vector<int> sets{3, 5, 2, 4};
+    const std::vector<int> reversed_sets{5, 3, 4, 2};
+    Counts3DGroup grouped(2, 3, kX, kY, {2, 1, 2, 3}, sets, 2);
+    grouped.FillTableGroup(&data, 2, &timer);
+    Counts3DGroup reversed(3, 2, kY, kX, {1, 2, 3, 2}, reversed_sets, 2);
+    reversed.FillTableGroup(&data, 2, &timer);
+    EXPECT_EQ((std::vector<int>{2, 6}), grouped.dimz);
+    EXPECT_EQ(2, grouped.cum_dims[1]);
+
+    for (int m : {0, 1}) {
+        SCOPED_TRACE(m);
+        const int first = grouped.cond_dims[2 * m];
+        const int second = grouped.cond_dims[2 * m + 1];
+        Counts3D single(2, 3, kX, kY, {first, second}, {sets[2 * m], sets[2 * m + 1]});
+        single.FillTable(&data, &timer);
+        ASSERT_EQ(grouped.dimz[m], single.dimz);
+        EXPECT_EQ(second, single.cum_levels[0]);
+        for (int z = 0; z < single.dimz; ++z) {
+            const int g = grouped.cum_dims[m] + z;
+            const int r = reversed.cum_dims[m] + (z % second) * first + z / second;
+            EXPECT_EQ(single.nk[z], grouped.nk[g]);
+            EXPECT_EQ(single.nk[z], reversed.nk[r]);
+            for (int y = 0; y < 3; ++y) {
+                EXPECT_EQ(single.nj[3 * z + y], grouped.nj[3 * g + y]);
+                EXPECT_EQ(single.nj[3 * z + y], reversed.ni[3 * r + y]);
+            }
+            for (int x = 0; x < 2; ++x) {
+                EXPECT_EQ(single.ni[2 * z + x], grouped.ni[2 * g + x]);
+                EXPECT_EQ(single.ni[2 * z + x], reversed.nj[2 * r + x]);
+                for (int y = 0; y < 3; ++y) {
+                    const int count = single.n[6 * z + 3 * x + y];
+                    EXPECT_EQ(count, grouped.n[6 * g + 3 * x + y]);
+                    EXPECT_EQ(count, reversed.n[6 * r + 2 * y + x]);
+                    if (m == 1) {
+                        EXPECT_EQ(2 * weights_x[z / 3][x] * weights_y[z / 3][y], count);
+                    }
+                }
+            }
+        }
+    }
+
+    IndependenceTest test(&data, kAlpha);
+    EXPECT_FALSE(test.ComputeGSquareXYZ(kX, kY, {3, 5}, &timer).is_independent);
+    EXPECT_TRUE(test.ComputeGSquareXYZ(kX, kY, {2, 4}, &timer).is_independent);
+    ExpectGroupResult(test.ComputeGSquareXYZGroup(kX, kY, sets, 2, &timer), 1);
+    ExpectGroupResult(test.ComputeGSquareXYZGroup(kY, kX, reversed_sets, 2, &timer), 1);
 }
 
 } // namespace

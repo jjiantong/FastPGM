@@ -55,6 +55,7 @@ public:
     Result IndependenceResult(int x_idx, int y_idx, const vector<int> &z, string metric, Timer *timer, int c_size = 1);
 
     Result ComputeGSquareXYZ(int x_idx, int y_idx, const vector<int> &z, Timer *timer);
+    // z contains c_size consecutive, nonempty conditioning sets of the same depth.
     Result ComputeGSquareXYZGroup(int x_idx, int y_idx, const vector<int> &z, int c_size, Timer *timer);
     Result ComputeGSquareXY(int x_idx, int y_idx, Timer *timer);
     /**----------------------------- implementations like bnlearn -----------------------------**/
