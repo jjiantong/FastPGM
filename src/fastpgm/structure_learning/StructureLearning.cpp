@@ -4,6 +4,8 @@
 
 #include "fastpgm/structure_learning/StructureLearning.h"
 
+#include <memory>
+
 /**
  * @brief: add each node in the network, contains:
  * index, name, domain size, possible values
@@ -14,7 +16,7 @@ void StructureLearning::AssignNodeInformation(Dataset *dts) {
     // Assign an index for each node.
     for (int i = 0; i < network->num_nodes; ++i) {
         // construct a node in the network
-        DiscreteNode *node_ptr = new DiscreteNode(i);
+        auto node_ptr = std::make_unique<DiscreteNode>(i);
 
         // give this node a name, mainly for print
         if (dts->vec_var_names.size() == network->num_nodes) {
@@ -29,7 +31,8 @@ void StructureLearning::AssignNodeInformation(Dataset *dts) {
         //set the potential values for this node
         int domain_size = dts->num_of_possible_values_of_disc_vars[i];
         node_ptr->SetDomainSize(domain_size);
-        network->map_idx_node_ptr[i] = node_ptr;
+        network->map_idx_node_ptr[i] = node_ptr.get();
+        node_ptr.release();
     }
 }
 
@@ -293,7 +296,7 @@ void StructureLearning::SaveBNStructure(string struct_file) {
             + ", number of edges = " + to_string(network->num_edges);
     out_file << head << endl;
 
-    if (network->vec_edges[0].IsDirected()) {
+    if (!network->vec_edges.empty() && network->IsDAG()) {
         // DAG
         vector<int> topo = network->GetTopoOrd();
 

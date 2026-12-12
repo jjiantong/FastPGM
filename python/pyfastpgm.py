@@ -63,8 +63,7 @@ def main():
         """
         Job = learning (structure learning + parameter learning)
         Method = PC-Stable + maximum likelihood estimation
-        by default, we get a CPDAG and the graph may contain multiple independent sub-graphs. in order to get a DAG, or
-        to get one connected graph, change the corresponding arguments in `StructLearnCompData`
+        Extend the learned CPDAG to a consistent DAG before estimating CPTs. Components remain separate.
         """
         if method != 0:
             print("\tError! We currently only support -a 0 for PC-Stable structure learning + maximum likelihood"
@@ -72,7 +71,7 @@ def main():
             sys.exit(1)
 
         print("==================================================")
-        print("Job: PC-stable + maximum likelihood estimation for learning, #threads = " + str(num_threads))
+        print("Job: PC-stable + consistent DAG extension + maximum likelihood estimation, #threads = " + str(num_threads))
         print("\tgroup size = " + str(group_size))
         print("\treference BN: " + ref_net_file)
         print("\tsample set: " + train_set_file)

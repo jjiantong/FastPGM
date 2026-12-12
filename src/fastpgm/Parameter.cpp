@@ -141,7 +141,7 @@ void Parameter::PrintJobAndAlgInfo() {
     cout << "\t\t-m 0: PC-Stable" << endl;
 
     cout << "\t-j 1: Learning (structure and parameter)" << endl;
-    cout << "\t\t-m 0: PC-Stable + maximum likelihood estimation (MLE)" << endl;
+    cout << "\t\t-m 0: PC-Stable + consistent DAG extension + maximum likelihood estimation (MLE)" << endl;
 
     cout << "\t-j 2: Exact inference" << endl;
     cout << "\t\t-m 0: Brute force (on full evidence)" << endl;

@@ -63,9 +63,8 @@ int main(int argc, char** argv) try {
 
     /**
      * Job = learning (structure learning + parameter learning)
-     * Method = PC-Stable + maximum likelihood estimation
-     * By default, we get a CPDAG which may contain multiple independent sub-graphs. To get a
-     * DAG, please change the corresponding args in `StructLearnCompData`.
+     * Method = PC-Stable + consistent DAG extension + maximum likelihood estimation
+     * Fit CPTs on the DAG. Disconnected components remain separate.
      */
     else if (param.job == 1) {
         if (param.method != 0) {
@@ -241,6 +240,9 @@ int main(int argc, char** argv) try {
     std::fprintf(stderr, "%s\n", error.what());
     return EXIT_FAILURE;
 } catch (const fastpgm::ConsistentExtensionError &error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return EXIT_FAILURE;
+} catch (const fastpgm::SHDVariableError &error) {
     std::fprintf(stderr, "%s\n", error.what());
     return EXIT_FAILURE;
 }

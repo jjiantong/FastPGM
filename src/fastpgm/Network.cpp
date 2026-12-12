@@ -58,11 +58,20 @@ Network::Network(Network &net) {
 }
 
 Network::~Network() {
-    for (int i = 0; i < num_nodes; ++i) {
-        SAFE_DELETE(map_idx_node_ptr[i]);
-//        delete map_idx_node_ptr[i];
-//        map_idx_node_ptr[i] = nullptr;
+    ClearGraph();
+}
+
+void Network::ClearGraph() noexcept {
+    pts.clear();
+    vec_edges.clear();
+    topo_ord.clear();
+    vec_default_elim_ord.clear();
+    for (const auto &entry : map_idx_node_ptr) {
+        delete entry.second;
     }
+    map_idx_node_ptr.clear();
+    num_nodes = 0;
+    num_edges = 0;
 }
 
 /**
@@ -573,156 +582,91 @@ bool Network::ContainCircle() {
  * according to Chickering, "A Transformational Characterization of Equivalent Bayesian Network Structures", 1995
  */
 vector<Edge> Network::OrderEdge() {
-    vector<Edge> edge_order;
-
-    // Perform a topological sort on the NODES in g
-    vector<int> topo_order = GetTopoOrd();
-
-    for (Edge edge : vec_edges) {
-        edge.is_ordered = false;
+    // Keep the topological order local so evaluating a reference does not change its cache.
+    vector<int> in_degrees(num_nodes);
+    vector<int> topo_order;
+    for (int node = 0; node < num_nodes; ++node) {
+        in_degrees[node] = FindNodePtrByIndex(node)->set_parent_indexes.size();
+        if (in_degrees[node] == 0) {
+            topo_order.push_back(node);
+        }
+    }
+    for (std::size_t i = 0; i < topo_order.size(); ++i) {
+        for (int child : FindNodePtrByIndex(topo_order[i])->set_children_indexes) {
+            if (--in_degrees[child] == 0) {
+                topo_order.push_back(child);
+            }
+        }
+    }
+    if (topo_order.size() != static_cast<std::size_t>(num_nodes) || !IsDAG()) {
+        throw std::logic_error("Cannot order the edges of a non-DAG reference graph.");
     }
 
-    for (int j = 0; j < topo_order.size(); ++j) {
-        // Let y be the lowest ordered NODE that has an unordered EDGE incident into it
-        int y_idx = topo_order.at(j);
-        Node* y = FindNodePtrByIndex(y_idx);
-        if (!y->set_parent_indexes.empty()) {
-            // all the parents of y must precede y in the topo order, so we traverse from j-1 to 0
-            for (int k = j - 1; k >= 0; --k) {
-                // Let x be the highest ordered NODE for which x->y is not ordered
-                int x_idx = topo_order.at(k);
-                if (y->set_parent_indexes.find(x_idx) != y->set_parent_indexes.end()) { // x->y exists
-                    Node* x = FindNodePtrByIndex(x_idx);
-                    int edge_pos = GetDirectedEdge(x, y);
-                    if (!vec_edges.at(edge_pos).is_ordered) { // find unordered edge x->y
-                        vec_edges.at(edge_pos).is_ordered = true;
-                        edge_order.push_back(vec_edges.at(edge_pos));
-                    }
-                }
+    vector<Edge> edge_order;
+    edge_order.reserve(vec_edges.size());
+    for (std::size_t j = 0; j < topo_order.size(); ++j) {
+        Node *child = FindNodePtrByIndex(topo_order[j]);
+        if (child->set_parent_indexes.empty()) {
+            continue;
+        }
+        // Group edges by child, visiting its parents in descending topological order.
+        for (std::size_t k = j; k > 0; --k) {
+            const int parent = topo_order[k - 1];
+            if (child->set_parent_indexes.count(parent)) {
+                const int pos = GetDirectedEdge(FindNodePtrByIndex(parent), child);
+                edge_order.push_back(vec_edges.at(pos));
+                edge_order.back().is_ordered = true;
             }
         }
     }
     if (edge_order.size() != vec_edges.size()) {
-        fprintf(stderr, "Error in function %s! \nnum of edges = %d but num of ordered edges = %d!", __FUNCTION__,
-                vec_edges.size(), edge_order.size());
-        exit(1);
+        throw std::logic_error("Reference graph edge list and parent relationships disagree.");
     }
     return edge_order;
 }
 
-/**
- * @brief: label each edge as either compelled or reversible
- * change the reversible edges to undirected edges
- * according to Chickering, "A Transformational Characterization of Equivalent Bayesian Network Structures", 1995
- */
+/** Label the local edge order according to Chickering's Find-Compelled algorithm. */
 void Network::FindCompelled(vector<Edge> &edge_order) {
-    /*
-     * Label every edge in g as "unknown"
-     * every edge in "edge_order" is considered to be UNKNOWN
-     * when one edge should be labeled as either COMPELLED or REVERSIBLE, its label in "vec_edges" is changed,
-     * and at the same time, this edge will be erase from "edge_order", which means it is not UNKNOWN now
-     * when "edge_order" has no element, all edges are labeled and the process terminates.
-     */
-    // While there are edges labelled "unknown" in g
-    while (!edge_order.empty()) {
-        // Let x->y be the lowest ordered edge that is labelled "unknown"
-        Node* x = edge_order.at(0).GetNode1();
-        Node* y = edge_order.at(0).GetNode2();
+    for (auto &edge : edge_order) {
+        edge.label = REVERSIBLE;
+    }
+    for (auto first = edge_order.begin(); first != edge_order.end();) {
+        Node *x = first->node1;
+        Node *y = first->node2;
+        const auto last = std::find_if(first + 1, edge_order.end(), [y](const Edge &edge) {
+            return edge.node2 != y;
+        });
 
-        bool tmp1 = false; // to label whether the IF conditions are satisfied
-        for (const int &w_idx : x->set_parent_indexes) {
-            Node* w = FindNodePtrByIndex(w_idx);
-            if (vec_edges.at(GetDirectedEdge(w, x)).label == COMPELLED) {
-                // For every edge w->x labelled "compelled"
-                if (!y->IsParentOfThisNode(w)) {
-                    /**
-                     * If w is not a parent of y, then label x->y and every edge incident into y with "compelled"
-                     * and goto 3 (the while loop)
-                     */
-                    tmp1 = true;
-                    // 1. x->y: edge_order[0]
-                    vec_edges.at(GetDirectedEdge(x, y)).label = COMPELLED;
-                    edge_order.erase(edge_order.begin());
-                    // 2. every edge incident into y
-                    for (const int &par_y_idx : y->set_parent_indexes) {
-                        Node* par_y = FindNodePtrByIndex(par_y_idx);
-                        int pos_edge_order = GetDirectedEdgeFromEdgeOrder(edge_order, par_y, y);
-                        if (pos_edge_order != -1) { // this edge has not been labeled
-                            vec_edges.at(GetDirectedEdge(par_y, y)).label = COMPELLED;
-                            edge_order.erase(edge_order.begin() + pos_edge_order);
-                        } else {
-                            vec_edges.at(GetDirectedEdge(par_y, y)).label = COMPELLED;
-                        }
-                    }
+        bool compel_all = false;
+        for (int parent : x->set_parent_indexes) {
+            Node *w = FindNodePtrByIndex(parent);
+            const int wx = GetDirectedEdgeFromEdgeOrder(edge_order, w, x);
+            if (edge_order.at(wx).label == COMPELLED) {
+                if (!y->set_parent_indexes.count(parent)) {
+                    compel_all = true;
                     break;
-                } else {
-                    // Else label w->y with "compelled"
-                    int pos_edge_order = GetDirectedEdgeFromEdgeOrder(edge_order, w, y);
-                    if (pos_edge_order != -1) { // this edge has not been labeled
-                        vec_edges.at(GetDirectedEdge(w, y)).label = COMPELLED;
-                        edge_order.erase(edge_order.begin() + pos_edge_order);
-                    }
                 }
+                const int wy = GetDirectedEdgeFromEdgeOrder(edge_order, w, y);
+                edge_order.at(wy).label = COMPELLED;
             }
         }
-
-        if (!tmp1) { // otherwise, directly go to the while loop and do not
-            bool tmp2 = false; // to label whether the IF conditions are satisfied
-            for (const int &z_idx : y->set_parent_indexes) {
-                if (z_idx != x->GetNodeIndex()) {
-                    Node* z = FindNodePtrByIndex(z_idx);
-                    if (!x->IsParentOfThisNode(z)) {
-                        /**
-                         * If there exists an edge z->y such that z != x and z is not a parent of x,
-                         * then label x->y and all "unknown" edges incident into y with "compelled"
-                         */
-                        tmp2 = true;
-                        // 1. x->y: edge_order[0]
-                        vec_edges.at(GetDirectedEdge(x, y)).label = COMPELLED;
-                        edge_order.erase(edge_order.begin());
-                        // 2. every "unknown" edge incident into y
-                        for (const int &par_y_idx : y->set_parent_indexes) {
-                            Node* par_y = FindNodePtrByIndex(par_y_idx);
-                            int pos_edge_order = GetDirectedEdgeFromEdgeOrder(edge_order, par_y, y);
-                            if (pos_edge_order != -1) { // this edge has not been labeled
-                                vec_edges.at(GetDirectedEdge(par_y, y)).label = COMPELLED;
-                                edge_order.erase(edge_order.begin() + pos_edge_order);
-                            }
-                        }
-                    }
-                }
-            }
-            if (!tmp2) {
-                // Else label x->y and all "unknown" edges incident into y with "reversible"
-                // 1. x->y: edge_order[0]
-                vec_edges.at(GetDirectedEdge(x, y)).label = REVERSIBLE;
-                edge_order.erase(edge_order.begin());
-                // 2. every "unknown" edge incident into y
-                for (const int &par_y_idx : y->set_parent_indexes) {
-                    Node* par_y = FindNodePtrByIndex(par_y_idx);
-                    int pos_edge_order = GetDirectedEdgeFromEdgeOrder(edge_order, par_y, y);
-                    if (pos_edge_order != -1) { // this edge has not been labeled
-                        vec_edges.at(GetDirectedEdge(par_y, y)).label = REVERSIBLE;
-                        edge_order.erase(edge_order.begin() + pos_edge_order);
-                    }
-                }
+        // A second parent of y that is not a parent of x forms an unshielded collider.
+        if (compel_all || std::any_of(first + 1, last, [x](const Edge &edge) {
+                return !x->set_parent_indexes.count(edge.node1->GetNodeIndex());
+            })) {
+            for (auto edge = first; edge != last; ++edge) {
+                edge->label = COMPELLED;
             }
         }
+        first = last;
     }
 }
 
-/**
- * check if the underlying graph is a DAG or not, i.e., if the underlying graph contains undirected edges or not.
- * important note: in our implementation (of pc-stable), all the undirected edges are located before the directed
- * ones in `vec_edges`, so here we only check the first edge. if using other implementations that do not satisfy
- * the condition, we need to change the implementation of this method accordingly by checking every edge.
- */
-bool Network::IsDAG() {
-    if (vec_edges.at(0).IsDirected()) {
-        return true;
-    } else {
-        return false;
-    }
+/** Check whether all stored edges are directed. The empty graph is a DAG. */
+bool Network::IsDAG() const {
+    return std::all_of(vec_edges.begin(), vec_edges.end(), [](const Edge &edge) {
+        return edge.end_point1 != edge.end_point2;
+    });
 }
 
 

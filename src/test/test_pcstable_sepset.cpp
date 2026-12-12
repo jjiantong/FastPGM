@@ -5,11 +5,13 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "../fastpgm/structure_learning/CellTableDimensions.h"
 #include "../fastpgm/structure_learning/PCStableBatch.h"
+#include "fastpgm/PotentialTableBase.h"
 #include "fastpgm/structure_learning/PCStable.h"
 #include "gtest/gtest.h"
 
@@ -132,6 +134,76 @@ TEST(PCStableDagExtension, TwoNodeLearningProducesTheSameDirectionOnEveryRun) {
         EXPECT_FALSE(graph.ContainCircle());
         EXPECT_EQ(1u, learner.num_ci_test);
     }
+}
+
+TEST(PCStableReuse, ReplacesRootNodesCachesAndTablesBeforeLearningFewerColumns) {
+    BinaryDataset first(ChainRows(4, {2}));
+    BinaryDataset second(ChainRows(3, {2}));
+    first.vec_var_names = {"P", "Q", "R", "S"};
+    second.vec_var_names = {"X", "Y", "Z"};
+    auto* network = new Network(true);
+    PCStable reused(network, 0.05);
+    reused.StructLearnCompData(&first, 1, 1, true, true, false, "", 0);
+    ASSERT_EQ(5, network->num_nodes);
+    EXPECT_EQ("ROOT", network->FindNodePtrByIndex(4)->node_name);
+    ASSERT_EQ(5u, network->GetTopoOrd().size());
+    network->vec_default_elim_ord.assign(network->topo_ord.rbegin(), network->topo_ord.rend());
+    for (int i = 0; i < network->num_nodes; ++i) {
+        network->pts.emplace_back();
+        auto* node = static_cast<DiscreteNode*>(network->FindNodePtrByIndex(i));
+        network->pts.back().ConstructPotentialTableWithEmptyPotentials(node, network);
+    }
+
+    reused.StructLearnCompData(&second, 1, 1, true, false, false, "", 0);
+    PCStable fresh(new Network(true), 0.05);
+    fresh.StructLearnCompData(&second, 1, 1, true, false, false, "", 0);
+
+    auto edge_directions = [](const Network& graph) {
+        std::vector<std::tuple<int, EndPoint, int, EndPoint>> result;
+        for (const auto& edge : graph.vec_edges) {
+            result.emplace_back(edge.node1->GetNodeIndex(), edge.end_point1,
+                                edge.node2->GetNodeIndex(), edge.end_point2);
+        }
+        return result;
+    };
+    EXPECT_EQ(network, reused.network);
+    ASSERT_EQ(3, network->num_nodes);
+    ASSERT_EQ(3u, network->map_idx_node_ptr.size());
+    for (int i = 0; i < network->num_nodes; ++i) {
+        EXPECT_EQ(second.vec_var_names[i], network->FindNodePtrByIndex(i)->node_name);
+        EXPECT_EQ(fresh.network->GetParentIdxesOfNode(i), network->GetParentIdxesOfNode(i));
+        EXPECT_EQ(fresh.network->GetChildrenIdxesOfNode(i), network->GetChildrenIdxesOfNode(i));
+    }
+    EXPECT_EQ(fresh.network->num_edges, network->num_edges);
+    EXPECT_EQ(edge_directions(*fresh.network), edge_directions(*network));
+    EXPECT_EQ(fresh.network->GetTopoOrd(), network->GetTopoOrd());
+    EXPECT_EQ(fresh.num_ci_test, reused.num_ci_test);
+    EXPECT_EQ(fresh.sepset, reused.sepset);
+    EXPECT_FALSE(reused.sepset.empty());
+    EXPECT_TRUE(network->pts.empty());
+    EXPECT_TRUE(network->vec_default_elim_ord.empty());
+}
+
+TEST(PCStableReuse, DiscardsPendingChecksAndCanLearnAfterAnInputSizeError) {
+    BinaryDataset data(ChainRows(4, {2}));
+    BinaryDataset invalid(ChainRows(3, {2}));
+    invalid.num_of_possible_values_of_disc_vars = {std::numeric_limits<int>::max(), 2, 2};
+    PCStable learner(new Network(), 0.05);
+    learner.AssignNodeInformation(&data);
+    const auto adjacencies = BuildSkeleton(*learner.network, {{0, 1}, {0, 3}, {1, 2}});
+    Timer timer;
+    ASSERT_TRUE(learner.CheckEdge(&data, adjacencies, 1, 0, &timer, 1, 0));
+    ASSERT_NE(nullptr, learner.network->vec_edges.front().cg);
+
+    EXPECT_THROW(learner.StructLearnCompData(&invalid, 1, 1, false, false, false, "", 0),
+                 fastpgm::detail::CellTableSizeError);
+    EXPECT_EQ(0u, learner.num_ci_test);
+    EXPECT_TRUE(learner.network->vec_edges.empty());
+
+    learner.StructLearnCompData(&data, 1, 1, false, false, false, "", 0);
+    EXPECT_EQ(11u, learner.num_ci_test);
+    EXPECT_EQ((SeparatingSets{{{0, 1}, {2}}, {{0, 3}, {}}, {{1, 3}, {}}, {{2, 3}, {}}}), learner.sepset);
+    EXPECT_EQ(4u, learner.network->map_idx_node_ptr.size());
 }
 
 TEST(PCStableSeparatingSets, RecordsEmptyAndNonemptySetsAndClearsThemOnTheNextRun) {

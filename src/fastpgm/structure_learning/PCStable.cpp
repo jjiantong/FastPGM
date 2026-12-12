@@ -105,6 +105,8 @@ void PCStable::StructLearnCompData(Dataset *dts, int group_size, int num_threads
     Timer *timer = &learning_timer;
     // record time
     timer->Start("pc-stable");
+    DiscardPendingEdgeChecks();
+    network->ClearGraph();
     AssignNodeInformation(dts);
     StructLearnByPCStable(dts, num_threads, group_size, dag, timer, verbose);
     timer->Stop("pc-stable");
@@ -155,10 +157,10 @@ void PCStable::StructLearnCompData(Dataset *dts, int group_size, int num_threads
 void PCStable::StructLearnByPCStable(Dataset *dts, int num_threads, int group_size, bool dag,
                                      Timer *timer, int verbose) {
     fastpgm::detail::ValidatePCStableParameters(group_size, num_threads);
-    ValidateMarginalTableSizes(dts, network->num_nodes);
     DiscardPendingEdgeChecks();
     num_ci_test = 0;
     sepset.clear();
+    ValidateMarginalTableSizes(dts, network->num_nodes);
 
     if (verbose > 0) {
         cout << "--------------------------------------------------" << '\n'

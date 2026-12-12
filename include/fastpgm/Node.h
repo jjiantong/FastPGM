@@ -46,6 +46,7 @@ class Node {
   // ==================================================
 
   Node() = default;
+  virtual ~Node() = default;
   explicit Node(int index);
   Node(int index, string name);
 

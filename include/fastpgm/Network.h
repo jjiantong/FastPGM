@@ -45,6 +45,7 @@ public:
     Network(Network &net);
     Network(vector<Node*> nodes, string name);
     virtual ~Network();
+    void ClearGraph() noexcept;
 
     Node* FindNodePtrByIndex(const int &index) const;
     Node* FindNodePtrByName(const string &name) const;
@@ -88,9 +89,10 @@ public:
      *      1. order the edges
      *      2. label each edge as either compelled or reversible
      */
+    // Order and label a local edge sequence without changing the network.
     vector<Edge> OrderEdge();
     void FindCompelled(vector<Edge> &edge_order);
-    bool IsDAG();
+    bool IsDAG() const;
 
 protected:
     vector<int> GenTopoOrd();

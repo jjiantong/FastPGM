@@ -4,70 +4,96 @@
 
 #include "fastpgm/structure_learning/BNSLComparison.h"
 
-BNSLComparison::BNSLComparison(Network *true_graph, Network *learned_graph) {
-    this->true_graph = true_graph;
-    this->learned_graph = learned_graph;
+namespace {
+
+enum class EdgeState { Absent, Undirected, Forward, Reverse };
+
+// Interpret endpoints relative to the pair being compared, independently of storage order.
+EdgeState PairState(const vector<Edge>& edges, const Node* first, const Node* second) {
+    for (const auto& edge : edges) {
+        if ((edge.node1 == first && edge.node2 == second) ||
+            (edge.node1 == second && edge.node2 == first)) {
+            if (edge.end_point1 == edge.end_point2) {
+                return EdgeState::Undirected;
+            }
+            const Node* head = edge.end_point1 == ARROW ? edge.node1 : edge.node2;
+            return head == second ? EdgeState::Forward : EdgeState::Reverse;
+        }
+    }
+    return EdgeState::Absent;
+}
+
+} // namespace
+
+BNSLComparison::BNSLComparison(Network* true_graph, Network* learned_graph)
+    : true_graph(true_graph), learned_graph(learned_graph) {}
+
+BNSLComparison::BNSLComparison(Network* true_graph, Network* learned_graph,
+                               const vector<string>& training_variables)
+    : true_graph(true_graph), learned_graph(learned_graph), align_by_name(true) {
+    map<string, int> reference_by_name;
+    for (const auto& entry : true_graph->map_idx_node_ptr) {
+        const auto& name = entry.second->node_name;
+        if (!reference_by_name.emplace(name, entry.first).second) {
+            throw fastpgm::SHDVariableError("SHD: duplicate reference variable '" + name + "'.");
+        }
+    }
+
+    set<string> seen;
+    reference_indexes.reserve(training_variables.size());
+    for (const auto& name : training_variables) {
+        if (!seen.insert(name).second) {
+            throw fastpgm::SHDVariableError("SHD: duplicate training variable '" + name + "'.");
+        }
+        const auto found = reference_by_name.find(name);
+        if (found == reference_by_name.end()) {
+            throw fastpgm::SHDVariableError("SHD: training variable '" + name + "' is missing from the reference graph.");
+        }
+        reference_indexes.push_back(found->second);
+    }
+    for (const auto& entry : reference_by_name) {
+        if (!seen.count(entry.first)) {
+            throw fastpgm::SHDVariableError("SHD: reference variable '" + entry.first + "' is missing from the training data.");
+        }
+    }
 }
 
 int BNSLComparison::GetSHD() {
-    if (!learned_graph->IsDAG()) { // see notes in IsDAG()
-        // if the learned graph is a CPDAG, we need to first change the true DAG to CPDAG
-        vector<Edge> edge_order = true_graph->OrderEdge();
-        true_graph->FindCompelled(edge_order);
+    return GetSHD(learned_graph->IsDAG() ? Mode::DAG : Mode::CPDAG);
+}
 
-        for (int i = 0; i < true_graph->num_edges; ++i) {
-            Edge edge = true_graph->vec_edges.at(i);
+int BNSLComparison::GetSHD(Mode mode) {
+    vector<Edge> cpdag;
+    if (mode == Mode::CPDAG) {
+        cpdag = true_graph->OrderEdge();
+        true_graph->FindCompelled(cpdag);
+        for (auto& edge : cpdag) {
             if (edge.label == REVERSIBLE) {
-                // if reversible, convert the directed edge to undirected edge
-                Node* node1 = edge.GetNode1();
-                Node* node2 = edge.GetNode2();
-                Edge new_edge = Edge(node1, node2);
-                true_graph->vec_edges.at(i) = new_edge;
+                edge.end_point1 = TAIL;
+                edge.end_point2 = TAIL;
             }
         }
-
-//    cout << "true cpdag: " << endl;
-//    true_graph->PrintEachEdgeWithIndex();
     }
+    const auto& reference_edges = mode == Mode::CPDAG ? cpdag : true_graph->vec_edges;
+    const int scored_nodes = align_by_name ? static_cast<int>(reference_indexes.size()) : learned_graph->num_nodes;
 
     int error = 0;
-    // check every pair of nodes
-    for (int i1 = 0; i1 < learned_graph->num_nodes; ++i1) {
-        for (int i2 = i1 + 1; i2 < learned_graph->num_nodes; ++i2) {
-            int shd = GetSHDOneEdge(i1, i2);
-            error += shd;
+    for (int i = 0; i < scored_nodes; ++i) {
+        for (int j = i + 1; j < scored_nodes; ++j) {
+            error += ComparePair(reference_edges, i, j);
         }
     }
     return error;
 }
 
 int BNSLComparison::GetSHDOneEdge(int index1, int index2) {
-    Node* node1_1 = true_graph->FindNodePtrByIndex(index1);
-    Node* node1_2 = true_graph->FindNodePtrByIndex(index2);
-    Node* node2_1 = learned_graph->FindNodePtrByIndex(index1);
-    Node* node2_2 = learned_graph->FindNodePtrByIndex(index2);
+    return ComparePair(true_graph->vec_edges, index1, index2);
+}
 
-    int pos1 = true_graph->GetEdge(node1_1, node1_2);
-    int pos2 = learned_graph->GetEdge(node2_1, node2_2);
-
-    if (pos1 == -1 && pos2 == -1) {
-        return 0;
-    } else if (pos1 != -1 && pos2 != -1) {
-        Edge e1  = true_graph->vec_edges.at(pos1);
-        Edge e2  = learned_graph->vec_edges.at(pos2);
-
-        // important note: in our implementation (of pc-stable), for undirected edges, the ordering of the two nodes
-        // fixed; for directed edges, the former node (i.e., node1) is always the parent node while the latter one is
-        // always the child node, and thus endpoint1 and endpoint2 are always TAIL and ARROW respectively.
-        // if using other implementations that do not satisfy the conditions, change the if statement condition here.
-        if (e1.GetNode1()->GetNodeIndex() == e2.GetNode1()->GetNodeIndex() &&
-            e1.GetNode2()->GetNodeIndex() == e2.GetNode2()->GetNodeIndex() &&
-            e1.GetEndPoint2() == e2.GetEndPoint2()) {
-            return 0;
-        } else {
-            return 1;
-        }
-    } else {
-        return 1;
-    }
+int BNSLComparison::ComparePair(const vector<Edge>& reference_edges, int index1, int index2) {
+    const int ref1 = align_by_name ? reference_indexes.at(index1) : index1;
+    const int ref2 = align_by_name ? reference_indexes.at(index2) : index2;
+    return PairState(reference_edges, true_graph->FindNodePtrByIndex(ref1), true_graph->FindNodePtrByIndex(ref2)) !=
+           PairState(learned_graph->vec_edges,
+                     learned_graph->FindNodePtrByIndex(index1), learned_graph->FindNodePtrByIndex(index2));
 }

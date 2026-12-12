@@ -18,6 +18,23 @@ string GetLastPath(const string& path) {
     return path.substr(0, last_slash_pos);
 }
 
+namespace {
+
+void ReportSHD(const string& ref_net, Network* learned_graph, const vector<string>& training_variables,
+               BNSLComparison::Mode mode) {
+    if (ref_net.empty()) {
+        cout << "There is no reference BN (ground-truth) provided, comparison (showing accuracy) is skipped." << endl;
+        return;
+    }
+    CustomNetwork reference;
+    reference.LoadBIFFile(ref_net);
+    BNSLComparison comparison(&reference, learned_graph, training_variables);
+    const int shd = comparison.GetSHD(mode);
+    cout << "SHD = " << shd << endl;
+}
+
+} // namespace
+
 void BNSL_PCStable(int verbose, int n_threads, int group_size,
                    double alpha, string ref_net, string train_set,
                    bool save_struct) {
@@ -31,18 +48,9 @@ void BNSL_PCStable(int verbose, int n_threads, int group_size,
     // for structure learning, we don't change to dag or add ROOT
     bnsl.StructLearnCompData(trainer.get(), group_size, n_threads, false, false,
                              save_struct, train_set + "_struct", verbose);
+    const auto training_variables = std::move(trainer->vec_var_names);
     trainer.reset();
-
-    if (!ref_net.empty()) {
-        CustomNetwork *r_net = new CustomNetwork();
-        r_net->LoadBIFFile(ref_net);
-        BNSLComparison comp(r_net, network);
-        int shd = comp.GetSHD();
-        cout << "SHD = " << shd << endl;
-        SAFE_DELETE(r_net);
-    } else {
-        cout << "There is no reference BN (ground-truth) provided, comparison (showing accuracy) is skipped." << endl;
-    }
+    ReportSHD(ref_net, network, training_variables, BNSLComparison::Mode::CPDAG);
 }
 
 void BNL_PCStable(int verbose, int n_threads, int group_size,
@@ -55,20 +63,11 @@ void BNL_PCStable(int verbose, int n_threads, int group_size,
 
     PCStable bnsl(new Network(true), alpha);
     Network *network = bnsl.network;
-    // for learning, we don't change to dag or add ROOT
-    bnsl.StructLearnCompData(trainer.get(), group_size, n_threads, false, false,
+    // Save, score, and fit CPTs on the same consistently extended DAG, without adding ROOT.
+    bnsl.StructLearnCompData(trainer.get(), group_size, n_threads, true, false,
                              save_struct, train_set + "_struct", verbose);
 
-    if (!ref_net.empty()) {
-        CustomNetwork *r_net = new CustomNetwork();
-        r_net->LoadBIFFile(ref_net);
-        BNSLComparison comp(r_net, network);
-        int shd = comp.GetSHD();
-        cout << "SHD = " << shd << endl;
-        SAFE_DELETE(r_net);
-    } else {
-        cout << "There is no reference BN (ground-truth) provided, comparison (showing accuracy) is skipped." << endl;
-    }
+    ReportSHD(ref_net, network, trainer->vec_var_names, BNSLComparison::Mode::DAG);
 
     ParameterLearning *bnpl = new ParameterLearning(network);
     bnpl->LearnParamsKnowStructCompData(trainer.get(), 1, save_param, train_set + "_param", verbose);
@@ -110,16 +109,7 @@ void C_PCStable_JT(int verbose, int n_threads, int group_size, double alpha,
     bnsl.StructLearnCompData(trainer.get(), group_size, n_threads, true, true,
                              save_struct, train_set + "_struct", verbose);
 
-    if (!ref_net.empty()) {
-        CustomNetwork *r_net = new CustomNetwork();
-        r_net->LoadBIFFile(ref_net);
-        BNSLComparison comp(r_net, network);
-        int shd = comp.GetSHD();
-        cout << "SHD = " << shd << endl;
-        SAFE_DELETE(r_net);
-    } else {
-        cout << "There is no reference BN (ground-truth) provided, comparison (showing accuracy) is skipped." << endl;
-    }
+    ReportSHD(ref_net, network, trainer->vec_var_names, BNSLComparison::Mode::DAG);
 
     ParameterLearning *bnpl = new ParameterLearning(network);
     bnpl->LearnParamsKnowStructCompData(trainer.get(), 1, save_param, train_set + "_param", verbose);
