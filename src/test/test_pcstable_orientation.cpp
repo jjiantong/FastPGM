@@ -1,3 +1,4 @@
+#include <iterator>
 #include <tuple>
 
 #include "fastpgm/structure_learning/PCStable.h"
@@ -69,6 +70,21 @@ protected:
             EXPECT_EQ(parents[node], graph.GetParentIdxesOfNode(node));
             EXPECT_EQ(children[node], graph.GetChildrenIdxesOfNode(node));
         }
+    }
+
+    std::set<std::tuple<int, int, int>> UnshieldedColliders() {
+        std::set<std::tuple<int, int, int>> colliders;
+        for (int node = 0; node < graph.num_nodes; ++node) {
+            const auto parents = graph.GetParentIdxesOfNode(node);
+            for (auto left = parents.begin(); left != parents.end(); ++left) {
+                for (auto right = std::next(left); right != parents.end(); ++right) {
+                    if (!adjacencies.at(*left).count(*right)) {
+                        colliders.emplace(*left, node, *right);
+                    }
+                }
+            }
+        }
+        return colliders;
     }
 };
 
@@ -205,6 +221,40 @@ TEST_F(PCStableOrientation, MeekCycleLeavesTheCandidateForTheOtherDirection) {
     ExpectGraph(before, true);
     learner.OrientImplied(adjacencies);
     ExpectGraph({{0, 1, true}, {2, 3, true}, {3, 1, true}, {2, 1, true}});
+}
+
+TEST_F(PCStableOrientation, ConsistentlyExtendsAnUndirectedChain) {
+    BuildGraph(3, {{0, 1, false}, {1, 2, false}});
+    graph.topo_ord = {0, 1, 2};
+    learner.DirectLeftEdges(adjacencies);
+    ExpectGraph({{1, 0, true}, {2, 1, true}}, true);
+    EXPECT_TRUE(UnshieldedColliders().empty());
+    EXPECT_FALSE(graph.ContainCircle());
+    EXPECT_EQ((std::vector<int>{2, 1, 0}), graph.GetTopoOrd());
+}
+
+TEST_F(PCStableOrientation, ExtendsMixedGraphWithoutChangingItsUnshieldedColliders) {
+    BuildGraph(7, {{0, 3, false}, {1, 3, false}, {2, 3, false}, {5, 6, false},
+                   {1, 0, true}, {2, 0, true}, {4, 5, true}});
+    const auto colliders = UnshieldedColliders();
+    ASSERT_EQ((std::set<std::tuple<int, int, int>>{{1, 0, 2}}), colliders);
+    learner.DirectLeftEdges(adjacencies);
+    ExpectGraph({{3, 0, true}, {3, 1, true}, {3, 2, true}, {5, 6, true},
+                 {1, 0, true}, {2, 0, true}, {4, 5, true}}, true);
+    EXPECT_EQ(colliders, UnshieldedColliders());
+    EXPECT_FALSE(graph.ContainCircle());
+}
+
+TEST_F(PCStableOrientation, RejectsChordlessCycleWithoutCommittingAnotherComponent) {
+    // The two-node component is eligible first, before the remaining four-cycle blocks the extension.
+    BuildGraph(6, {{0, 1, false}, {2, 3, false}, {3, 4, false}, {4, 5, false}, {2, 5, false}});
+    const auto before = Edges();
+    EXPECT_THROW(learner.DirectLeftEdges(adjacencies), fastpgm::ConsistentExtensionError);
+    ExpectGraph(before, true);
+    for (const auto& entry : graph.map_idx_node_ptr) {
+        EXPECT_TRUE(entry.second->vec_disc_parent_indexes.empty());
+        EXPECT_EQ(std::set<DiscreteConfig>{DiscreteConfig{}}, entry.second->set_discrete_parents_combinations);
+    }
 }
 
 } // namespace

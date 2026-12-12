@@ -105,42 +105,88 @@ vector<int> StructureLearning::GetCommonAdjacents(const map<int, map<int, double
 }
 
 /**
- * convert cpdag to dag.
+ * Extend the partially directed graph using Dor–Tarsi sink elimination.
  */
 void StructureLearning::DirectLeftEdges(const map<int, map<int, double>> &adjacencies) {
+    struct IncidentEdge {
+        Node *neighbor;
+        Edge *edge;
+    };
+    struct PlannedDirection {
+        Node *parent;
+        Node *sink;
+        Edge *edge;
+    };
 
-    for (auto edge_it = network->vec_edges.begin(); edge_it != network->vec_edges.end();) {
-        int x_idx = (*edge_it).GetNode1()->GetNodeIndex();
-        int y_idx = (*edge_it).GetNode2()->GetNodeIndex();
-
-        // if the edge is undirected, direct it
-        if (network->IsUndirected(adjacencies, x_idx, y_idx)) {
-            bool direct; // TODO: just for test here, need to change to Random01()
-            if (Random01() == 0) {
-                direct = Direct(x_idx, y_idx);
-                if (!direct) { // if the undirected edge x--y remains
-                    cout << "Randomly directing causes unexpected loop, trying to direct again... " << endl;
-                    direct = Direct(y_idx, x_idx);
-                }
-            } else {
-                direct = Direct(y_idx, x_idx);
-                if (!direct) { // if the undirected edge x--y remains
-                    cout << "Randomly directing causes unexpected loop, trying to direct again... " << endl;
-                    direct = Direct(x_idx, y_idx);
-                }
-            }
-            if (!direct) { // if the undirected edge x--y remains
-                cerr << "Error: randomly directing causes loop anyway. " << endl;
-                exit(1);
-            }
-        } else { // if the edge is not undirected
-            // Instead of checking the next edge, here we just jump out this loop, because in our implementation,
-            // the directed edges are always behind the undirected ones in `vec_edges`. Thus, if we meet a directed
-            // edge, we don't need to check the following edges.
-            break;
-//                edge_it++;
+    vector<vector<IncidentEdge>> undirected(network->num_nodes);
+    for (auto &edge : network->vec_edges) {
+        if (!edge.IsDirected()) {
+            undirected[edge.node1->GetNodeIndex()].push_back({edge.node2, &edge});
+            undirected[edge.node2->GetNodeIndex()].push_back({edge.node1, &edge});
         }
-    } // finish checking all edges
+    }
+
+    vector<bool> remaining(network->num_nodes, true);
+    const auto is_sink = [&](const Node &node) {
+        for (int child : node.set_children_indexes) {
+            if (remaining[child]) {
+                return false;
+            }
+        }
+
+        const auto &neighbors = undirected[node.GetNodeIndex()];
+        for (auto it = neighbors.begin(); it != neighbors.end(); ++it) {
+            const int neighbor = it->neighbor->GetNodeIndex();
+            if (!remaining[neighbor]) {
+                continue;
+            }
+            const auto &adjacent = adjacencies.at(neighbor);
+            for (auto other = it + 1; other != neighbors.end(); ++other) {
+                const int index = other->neighbor->GetNodeIndex();
+                if (remaining[index] && !adjacent.count(index)) {
+                    return false;
+                }
+            }
+            for (int parent : node.set_parent_indexes) {
+                if (remaining[parent] && !adjacent.count(parent)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    };
+
+    vector<PlannedDirection> directions;
+    for (int removed = 0; removed < network->num_nodes; ++removed) {
+        Node *sink = nullptr;
+        // The node map is ordered by index, so eligible sinks are chosen deterministically.
+        for (const auto &entry : network->map_idx_node_ptr) {
+            if (remaining[entry.first] && is_sink(*entry.second)) {
+                sink = entry.second;
+                break;
+            }
+        }
+        if (!sink) {
+            throw fastpgm::ConsistentExtensionError("PC-stable: no consistent DAG extension for the partially directed graph.");
+        }
+
+        const int index = sink->GetNodeIndex();
+        for (const auto &incident : undirected[index]) {
+            if (remaining[incident.neighbor->GetNodeIndex()]) {
+                directions.push_back({incident.neighbor, sink, incident.edge});
+            }
+        }
+        // Every planned arrow points to the node leaving the residual graph.
+        remaining[index] = false;
+    }
+
+    for (const auto &direction : directions) {
+        network->SetParentChild(direction.parent, direction.sink);
+        *direction.edge = Edge(direction.parent, direction.sink, TAIL, ARROW);
+    }
+    if (!directions.empty()) {
+        network->topo_ord.clear();
+    }
 }
 
 /**

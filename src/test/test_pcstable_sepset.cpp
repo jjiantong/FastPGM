@@ -112,6 +112,28 @@ void ExpectLayerSkeleton(Network& network, const Adjacencies& adjacencies, const
     EXPECT_EQ(expected, adjacency_pairs);
 }
 
+TEST(PCStableDagExtension, TwoNodeLearningProducesTheSameDirectionOnEveryRun) {
+    Rows rows(16, {0, 0});
+    rows.insert(rows.end(), 16, {1, 1});
+    BinaryDataset data(rows);
+    for (int run = 0; run < 2; ++run) {
+        PCStable learner(new Network(true), 0.05);
+        learner.StructLearnCompData(&data, 1, 1, true, false, false, "", 0);
+        auto& graph = *learner.network;
+        ASSERT_EQ(1u, graph.vec_edges.size());
+        EXPECT_EQ(1, graph.num_edges);
+        const auto& edge = graph.vec_edges.front();
+        EXPECT_EQ(1, edge.node1->GetNodeIndex());
+        EXPECT_EQ(0, edge.node2->GetNodeIndex());
+        EXPECT_EQ(TAIL, edge.end_point1);
+        EXPECT_EQ(ARROW, edge.end_point2);
+        EXPECT_EQ(std::set<int>{1}, graph.GetParentIdxesOfNode(0));
+        EXPECT_EQ(std::set<int>{0}, graph.GetChildrenIdxesOfNode(1));
+        EXPECT_FALSE(graph.ContainCircle());
+        EXPECT_EQ(1u, learner.num_ci_test);
+    }
+}
+
 TEST(PCStableSeparatingSets, RecordsEmptyAndNonemptySetsAndClearsThemOnTheNextRun) {
     BinaryDataset first(ChainRows(4, {2}));
     BinaryDataset second(ChainRows(4, {3}));

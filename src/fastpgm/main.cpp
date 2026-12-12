@@ -240,5 +240,8 @@ int main(int argc, char** argv) try {
 } catch (const fastpgm::detail::CellTableSizeError &error) {
     std::fprintf(stderr, "%s\n", error.what());
     return EXIT_FAILURE;
+} catch (const fastpgm::ConsistentExtensionError &error) {
+    std::fprintf(stderr, "%s\n", error.what());
+    return EXIT_FAILURE;
 }
 
