@@ -786,6 +786,66 @@ int PCStable::FreeDegree(const map<int, map<int, double>> &adjacencies) {
     return (max - 1);
 }
 
+namespace {
+
+// Proposed arrows enter child. Ignore its outgoing arcs that the collider would reverse.
+bool ReachesProposedParent(const Network &network, const Node &child, int parent1, int parent2 = -1) {
+    if (child.set_children_indexes.empty()) {
+        return false;
+    }
+    vector<bool> visited(network.num_nodes, false);
+    vector<int> pending;
+    visited[child.GetNodeIndex()] = true;
+    for (int next : child.set_children_indexes) {
+        if (next != parent1 && next != parent2) {
+            pending.push_back(next);
+            visited[next] = true;
+        }
+    }
+
+    while (!pending.empty()) {
+        const int node = pending.back();
+        pending.pop_back();
+        for (int next : network.FindNodePtrByIndex(node)->set_children_indexes) {
+            if (next == parent1 || next == parent2) {
+                return true;
+            }
+            if (!visited[next]) {
+                pending.push_back(next);
+                visited[next] = true;
+            }
+        }
+    }
+    return false;
+}
+
+void CommitDirection(Network &network, Edge &edge, Node *parent, Node *child) {
+    network.SetParentChild(parent, child);
+    edge = Edge(parent, child, TAIL, ARROW);
+}
+
+bool TryOrientUndirectedEdge(Network &network, Edge &edge, int parent_idx) {
+    Node *parent = edge.node1;
+    Node *child = edge.node2;
+    if (parent->GetNodeIndex() != parent_idx) {
+        std::swap(parent, child);
+    }
+    if (ReachesProposedParent(network, *child, parent_idx)) {
+        return false;
+    }
+    CommitDirection(network, edge, parent, child);
+    return true;
+}
+
+void GroupUndirectedEdgesFirst(vector<Edge> &edges) {
+    // Some graph consumers use the first edge to distinguish a DAG from a partially directed graph.
+    std::stable_partition(edges.begin(), edges.end(), [](const Edge &edge) {
+        return edge.end_point1 == TAIL && edge.end_point2 == TAIL;
+    });
+}
+
+} // namespace
+
 /**
  * @brief: set all direction of the edges that are part of a v-structure
  * for each triplet a -- b -- c, if
@@ -794,10 +854,11 @@ int PCStable::FreeDegree(const map<int, map<int, double>> &adjacencies) {
  * replace it with the v-structure a -> b <- c
  *
  * note that for PC-stable, the skeleton is estimated order-independently but not the v-structures!
- * conflicting edges are simply overwritten
- * this means that the orientation of one conflicting edge is determined by the v-structure that is last considered
+ * A later collider can reverse earlier orientations if both of its arrows can be committed without a cycle.
  */
 void PCStable::OrientVStructure(const map<int, map<int, double>> &adjacencies) {
+    map<pair<int, int>, Edge*> edges_by_pair;
+    bool oriented = false;
     for (int b = 0; b < network->num_nodes; ++b) { // for all nodes in the graph
         vector<int> vec_adjacent_nodes;
         for (const auto &adj_w : adjacencies.at(b)) {
@@ -826,67 +887,44 @@ void PCStable::OrientVStructure(const map<int, map<int, double>> &adjacencies) {
                                        std::to_string(key.first) + ", " + std::to_string(key.second) + ").");
             }
             const auto& separating_set = found->second;
-            if (separating_set.find(b) == separating_set.end()) {
-                /**
-                 * the original code causes problems when adding a new edge generates a circle,
-                 * then the added edge will be deleted, but the related deleted edge is not added,
-                 * so the total number of edge is changed.
-                 */
-//                if (network->DeleteDirectedEdge(b, a) || // it means a conflict if DeleteDirectedEdge returns true
-//                    network->DeleteUndirectedEdge(a, b)) {
-//                    network->AddDirectedEdge(a, b);
-//                }
-//                if (network->DeleteDirectedEdge(b, c) ||
-//                    network->DeleteUndirectedEdge(c, b)) {
-//                    network->AddDirectedEdge(c, b);
-//                }
-                bool deleted_directed1;   // if the directed edge b->a exists and being deleted
-                bool deleted_undirected1 = false; // if the undirected edge a--b exists and being deleted
-                bool to_add1; // if the directed edge a->b should be added
-                bool added1 = false;  // if the directed edge a->b is successfully added without causing a circle
-                bool deleted_directed2;   // if the directed edge b->c exists and being deleted
-                bool deleted_undirected2 = false; // if the undirected edge c--b exists and being deleted
-                bool to_add2; // if the directed edge c->b should be added
-                bool added2 = false;  // if the directed edge c->b is successfully added without causing a circle
+            if (separating_set.count(b) || (network->IsDirectedFromTo(a, b) && network->IsDirectedFromTo(c, b))) {
+                continue;
+            }
 
-                deleted_directed1 = network->DeleteDirectedEdge(b, a);
-                if (!deleted_directed1) { // b->a does not exist, check a--b
-                    deleted_undirected1 = network->DeleteUndirectedEdge(a, b);
-                }
-                to_add1 = deleted_directed1 | deleted_undirected1;
-                deleted_directed2 = network->DeleteDirectedEdge(b, c);
-                if (!deleted_directed2) { // b->c does not exist, check c--b
-                    deleted_undirected2 = network->DeleteUndirectedEdge(c, b);
-                }
-                to_add2 = deleted_directed2 | deleted_undirected2;
-
-                if (to_add1) { // a->b should be added
-                    added1 = network->AddDirectedEdge(a, b);
-                }
-                if (to_add2) { // c->b should be added
-                    added2 = network->AddDirectedEdge(c, b);
-                }
-
-                // if a->b should be added but is not successfully added, or
-                // c->b should be added but is not successfully added, add them back
-                if (to_add1 && !added1 || to_add2 && !added2) {
-                    if (to_add1) {
-                        if (deleted_directed1) { // b->a is deleted, then add b->a
-                            network->AddDirectedEdge(b, a);
-                        } else { // a--b is deleted, then add a--b
-                            network->AddUndirectedEdge(a, b);
-                        }
-                    }
-                    if (to_add2) {
-                        if (deleted_directed2) { // b->c is deleted, then add b->c
-                            network->AddDirectedEdge(b, c);
-                        } else { // c--b is deleted, then add c--b
-                            network->AddUndirectedEdge(c, b);
-                        }
-                    }
+            Node *child = network->FindNodePtrByIndex(b);
+            // Check both arrows before changing either edge or the node metadata.
+            if (ReachesProposedParent(*network, *child, a, c)) {
+                continue;
+            }
+            if (edges_by_pair.empty()) {
+                // Edge addresses remain stable until this orientation phase has finished.
+                for (auto &edge : network->vec_edges) {
+                    const int left = edge.node1->GetNodeIndex();
+                    const int right = edge.node2->GetNodeIndex();
+                    edges_by_pair.emplace(std::minmax(left, right), &edge);
                 }
             }
+            Edge &ab = *edges_by_pair.at(std::minmax(a, b));
+            Edge &bc = *edges_by_pair.at(std::minmax(b, c));
+            Node *left = network->FindNodePtrByIndex(a);
+            Node *right = network->FindNodePtrByIndex(c);
+            if (child->set_children_indexes.count(a)) {
+                network->RemoveParentChild(child, left);
+            }
+            if (child->set_children_indexes.count(c)) {
+                network->RemoveParentChild(child, right);
+            }
+            if (!child->set_parent_indexes.count(a)) {
+                CommitDirection(*network, ab, left, child);
+            }
+            if (!child->set_parent_indexes.count(c)) {
+                CommitDirection(*network, bc, right, child);
+            }
+            oriented = true;
         }
+    }
+    if (oriented) {
+        GroupUndirectedEdgesFirst(network->vec_edges);
     }
 }
 
@@ -899,52 +937,54 @@ void PCStable::OrientVStructure(const map<int, map<int, double>> &adjacencies) {
  * note that for PC-stable, the skeleton is estimated order-independently but not the edge orientations!
  */
 void PCStable::OrientImplied(const map<int, map<int, double>> &adjacencies) {
-    bool oriented = true;
-    /**
-     * in each iteration we traverse all undirected edges and try to orient it
-     * it stops if none edge is oriented during one iteration
-     */
-    while (oriented) {
+    bool any_oriented = false;
+    bool oriented;
+    do {
         oriented = false;
-        /**
-         * note that the for loop does not have "edge_it++", "edge_it++" only happens when (*edge_it) is not erased.
-         * for the case of erasing (*edge_it), the iterator will point to the next edge after erasing the current edge
-         * (erasing operation is in Network::DeleteUndirectedEdge)
-         */
-        for (auto edge_it = network->vec_edges.begin(); edge_it != network->vec_edges.end();) {
-            int x_idx = (*edge_it).GetNode1()->GetNodeIndex();
-            int y_idx = (*edge_it).GetNode2()->GetNodeIndex();
-
-            // if the edge is undirected, check the 3 rules
-            if (network->IsUndirected(adjacencies, x_idx, y_idx)) {
-                if (Rule1(adjacencies, x_idx, y_idx) ||
-                    Rule1(adjacencies, y_idx, x_idx) ||
-                    Rule2(adjacencies, x_idx, y_idx) ||
-                    Rule2(adjacencies, y_idx, x_idx) ||
-                    Rule3(adjacencies, x_idx, y_idx) ||
-                    Rule3(adjacencies, y_idx, x_idx)) {
-                    oriented = true;
-                } else { // if the undirected edge x--y remains
-                    edge_it++;
-                }
-            } else { // if the edge is not undirected
-                // Instead of checking the next edge, here we just jump out this loop, because in our implementation,
-                // the directed edges are always behind the undirected ones in `vec_edges`. Thus, if we meet a directed
-                // edge, we don't need to check the following edges.
-                break;
-//                edge_it++;
+        // Commit in place while iterating, and move the directed edges out only after the rules reach a fixed point.
+        for (auto &edge : network->vec_edges) {
+            if (edge.IsDirected()) {
+                continue;
             }
-        } // finish checking all edges
+            const int x = edge.node1->GetNodeIndex();
+            const int y = edge.node2->GetNodeIndex();
+            if ((MatchesRule1(adjacencies, x, y) && TryOrientUndirectedEdge(*network, edge, x)) ||
+                (MatchesRule1(adjacencies, y, x) && TryOrientUndirectedEdge(*network, edge, y)) ||
+                (MatchesRule2(adjacencies, x, y) && TryOrientUndirectedEdge(*network, edge, x)) ||
+                (MatchesRule2(adjacencies, y, x) && TryOrientUndirectedEdge(*network, edge, y)) ||
+                (MatchesRule3(adjacencies, x, y) && TryOrientUndirectedEdge(*network, edge, x)) ||
+                (MatchesRule3(adjacencies, y, x) && TryOrientUndirectedEdge(*network, edge, y))) {
+                oriented = true;
+            }
+        }
+        any_oriented |= oriented;
+    } while (oriented);
+    if (any_oriented) {
+        GroupUndirectedEdgesFirst(network->vec_edges);
     }
+}
+
+bool PCStable::OrientUndirectedEdge(int parent, int child) {
+    auto &edges = network->vec_edges;
+    const int pos = network->GetUndirectedEdge(network->FindNodePtrByIndex(parent),
+                                               network->FindNodePtrByIndex(child));
+    if (pos < 0 || !TryOrientUndirectedEdge(*network, edges[pos], parent)) {
+        return false;
+    }
+    std::rotate(edges.begin() + pos, edges.begin() + pos + 1, edges.end());
+    return true;
 }
 
 /**
  * orientation rule1: if a->b, b--c, and a is not adj to c, then b->c (to avoid v-structures)
  */
 bool PCStable::Rule1(const map<int, map<int, double>> &adjacencies, int b_idx, int c_idx) {
+    return MatchesRule1(adjacencies, b_idx, c_idx) && OrientUndirectedEdge(b_idx, c_idx);
+}
+
+bool PCStable::MatchesRule1(const map<int, map<int, double>> &adjacencies, int b_idx, int c_idx) {
     for (const auto &a_idx: network->GetParentIdxesOfNode(b_idx)) { // for every parent a of b
-        if (network->IsAdjacentTo(adjacencies, c_idx, a_idx)) continue; // skip the case if a is adjacent to c
-        if (Direct(b_idx, c_idx)) { // then b->c
+        if (!network->IsAdjacentTo(adjacencies, c_idx, a_idx)) {
             return true;
         }
     }
@@ -955,15 +995,17 @@ bool PCStable::Rule1(const map<int, map<int, double>> &adjacencies, int b_idx, i
  * orientation rule2: if a->b->c, a--c, then a->c (to avoid circles)
  */
 bool PCStable::Rule2(const map<int, map<int, double>> &adjacencies, int a_idx, int c_idx) {
+    return MatchesRule2(adjacencies, a_idx, c_idx) && OrientUndirectedEdge(a_idx, c_idx);
+}
+
+bool PCStable::MatchesRule2(const map<int, map<int, double>> &adjacencies, int a_idx, int c_idx) {
     // get common neighbors of a and c
     vector<int> common_idx = GetCommonAdjacents(adjacencies, a_idx, c_idx);
 
     for (const int &b_idx : common_idx) { // check every common neighbor b of a and c
         if (network->IsDirectedFromTo(a_idx, b_idx) &&
             network->IsDirectedFromTo(b_idx, c_idx)) { // a->b && b->c
-            if (Direct(a_idx, c_idx)) { // then a->c
-                return true;
-            }
+            return true;
         }
     }
     return false;
@@ -973,6 +1015,22 @@ bool PCStable::Rule2(const map<int, map<int, double>> &adjacencies, int a_idx, i
  * orientation rule3: if d--a, d--b, d--c, b->a, c->a, b and c are not adjacent, then orient d->a
  */
 bool PCStable::Rule3(const map<int, map<int, double>> &adjacencies, int d_idx, int a_idx) {
+    return MatchesRule3(adjacencies, d_idx, a_idx) && OrientUndirectedEdge(d_idx, a_idx);
+}
+
+namespace {
+
+bool MatchesRule3Edges(Network &network, const map<int, map<int, double>> &adjacencies,
+                       int a_idx, int d_idx, int b_idx, int c_idx) {
+    return network.IsUndirected(adjacencies, d_idx, b_idx) &&
+           network.IsUndirected(adjacencies, d_idx, c_idx) &&
+           network.IsDirectedFromTo(b_idx, a_idx) &&
+           network.IsDirectedFromTo(c_idx, a_idx);
+}
+
+} // namespace
+
+bool PCStable::MatchesRule3(const map<int, map<int, double>> &adjacencies, int d_idx, int a_idx) {
     // get common neighbors of a and d
     vector<int> common_idx = GetCommonAdjacents(adjacencies, a_idx, d_idx);
 
@@ -985,10 +1043,9 @@ bool PCStable::Rule3(const map<int, map<int, double>> &adjacencies, int d_idx, i
             // find two adjacents b and c, b and c are not adjacent
             int b_idx = common_idx[i];
             int c_idx = common_idx[j];
-            if (!network->IsAdjacentTo(adjacencies, b_idx, c_idx)) {
-                if (R3Helper(adjacencies, a_idx, d_idx, b_idx, c_idx)) {
-                    return true;
-                }
+            if (!network->IsAdjacentTo(adjacencies, b_idx, c_idx) &&
+                MatchesRule3Edges(*network, adjacencies, a_idx, d_idx, b_idx, c_idx)) {
+                return true;
             }
         }
     }
@@ -1000,15 +1057,6 @@ bool PCStable::Rule3(const map<int, map<int, double>> &adjacencies, int d_idx, i
  * d--b, d--c, b->a, c->a
  */
 bool PCStable::R3Helper(const map<int, map<int, double>> &adjacencies, int a_idx, int d_idx, int b_idx, int c_idx) {
-    bool oriented = false;
-
-    bool b5 = network->IsUndirected(adjacencies, d_idx, b_idx);
-    bool b6 = network->IsUndirected(adjacencies, d_idx, c_idx);
-    bool b7 = network->IsDirectedFromTo(b_idx, a_idx);
-    bool b8 = network->IsDirectedFromTo(c_idx, a_idx);
-
-    if (b5 && b6 && b7 && b8) {
-        oriented = Direct(d_idx, a_idx);
-    }
-    return oriented;
+    return MatchesRule3Edges(*network, adjacencies, a_idx, d_idx, b_idx, c_idx) &&
+           OrientUndirectedEdge(d_idx, a_idx);
 }

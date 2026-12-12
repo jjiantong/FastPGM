@@ -66,6 +66,11 @@ public:
     bool R3Helper(const map<int, map<int, double>> &adjacencies, int a_idx, int d_idx, int b_idx, int c_idx);
 
 private:
+    bool OrientUndirectedEdge(int parent, int child);
+    bool MatchesRule1(const map<int, map<int, double>> &adjacencies, int b_idx, int c_idx);
+    bool MatchesRule2(const map<int, map<int, double>> &adjacencies, int a_idx, int c_idx);
+    bool MatchesRule3(const map<int, map<int, double>> &adjacencies, int d_idx, int a_idx);
+
     std::map<int, std::unique_ptr<ChoiceGenerator>> pending_edge_checks;
 
     void DiscardPendingEdgeChecks() noexcept;

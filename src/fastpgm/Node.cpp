@@ -174,34 +174,15 @@ void Node::RemoveParent(Node *p) {
   if (p->is_discrete) {
     vec_disc_parent_indexes.erase(std::find(vec_disc_parent_indexes.begin(), vec_disc_parent_indexes.end(), p_idx));
 
-    // Update possible parent configurations
-    auto dp = (DiscreteNode*) p;
+    // Each configuration already contains the particular value of this parent.
     set<DiscreteConfig> new_par_combs;
-    /**
-     * TODO: erase each vv(corresponding to each potential value of p) to each old_par_comb is wrong!
-     * because each old_par_comb contains only one vv
-     * and this will finally insert # of potential values times more combs to new_par_combs
-     * just erase one config corresponding to p_idx for each old_par_comb will also insert more combs
-     * (set, no repeated, so ok, but take more time)
-     * maybe choose combs from set_discrete_parents_combinations that have one specific [p_idx, one of the value]
-     * then erase [p_idx, one of the value] and insert to new_par_combs
-     */
-//    int val = 0; // just use (any) one possible value of p
-//    DiscVarVal vv(p_idx, val);
-//    for (auto old_par_comb : set_discrete_parents_combinations) {
-//        if (old_par_comb.find(vv) != old_par_comb.end()) { // old_par_comb contains vv
-//            old_par_comb.erase(vv);
-//            new_par_combs.insert(old_par_comb);
-//        }
-//    }
-      for (int i = 0; i < dp->GetDomainSize(); ++i) {
-          DiscVarVal vv(p_idx, i); // get [idx of p, each value of p]
-          for (auto old_par_comb : set_discrete_parents_combinations) {
-              old_par_comb.erase(vv);
-              new_par_combs.insert(old_par_comb);
-          }
-      }
-
-    set_discrete_parents_combinations = new_par_combs;
+    for (auto configuration : set_discrete_parents_combinations) {
+        const auto value = configuration.lower_bound(DiscVarVal(p_idx, 0));
+        if (value != configuration.end() && value->first == p_idx) {
+            configuration.erase(value);
+        }
+        new_par_combs.insert(std::move(configuration));
+    }
+    set_discrete_parents_combinations.swap(new_par_combs);
   }
 }
